@@ -29,6 +29,10 @@ jobs:
         working-directory: plugin
       - run: cargo build --locked --offline --release --target wasm32-wasip3
         working-directory: plugin
+      - run: cargo clippy --locked --offline --all-targets --no-default-features -- -D warnings
+        working-directory: plugin
+      - run: cargo test --locked --offline --no-default-features
+        working-directory: plugin
 
   # The SQLite backend compiles SQLite from C, so it needs a C compiler for the
   # target. The wasi-sdk clang is the one that targets wasm, and the build

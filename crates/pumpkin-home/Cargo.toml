@@ -33,9 +33,10 @@ sha1 = { version = "0.10", optional = true }
 sha2 = { version = "0.10", optional = true }
 
 [features]
-# The SQLite backend. Without it the plugin keeps the JSON backend only, and a
-# `database.yml` that asks for SQLite is reported rather than silently ignored.
-default = []
+# The SQLite backend. Without it, a `database.yml` that asks for SQLite is
+# reported rather than silently ignored. MySQL and MariaDB are part of the
+# default build because they need no C compiler.
+default = ["mysql"]
 sqlite = ["dep:rusqlite"]
 # The MySQL and MariaDB backend. It needs the host to grant the plugin network
 # access: `network.tcp.connect` for the server itself and `network.dns` for a

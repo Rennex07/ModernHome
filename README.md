@@ -37,12 +37,13 @@ cargo build --locked --offline --release --target wasm32-wasip3 --features sqlit
 ```
 
 Without this feature, selecting SQLite fails to load rather than falling back to JSON.
-Use `--features sqlite,mysql` to build all storage backends.
+Use `--features sqlite` with the default build to include all storage backends.
 
 ### MySQL and MariaDB (experimental)
 
-Build with `--features mysql` and set `storage: mysql` or `storage: mariadb`
-in `database.yml`. Both names use the `mysql` configuration section.
+The default build includes this backend. Set `storage: mysql` or `storage: mariadb`
+in `database.yml`. Build with `--no-default-features` for a JSON-only plugin
+that does not request network access. Both names use the `mysql` configuration section.
 Create the database and a dedicated account first; the plugin creates its table.
 Existing tables must use InnoDB. The connection enables strict SQL writes so
 oversized values fail instead of being silently truncated.
@@ -56,9 +57,10 @@ unsupported authentication is refused, not downgraded.
 
 MariaDB 11.8.3 persistence and rollback have been exercised through WASIp3 in
 Wasmtime 50. Native integration tests also cover oversized writes and rejection
-of non-transactional tables. MySQL itself
-and database access inside a Pumpkin callback remain unverified. This backend
-is not ready for a production release.
+of non-transactional tables. On Pumpkin 0.3.0 with MariaDB 11.8.3, the plugin
+connects, creates its table and loads existing homes, and refuses to load when
+the login fails. Saving from in-game actions and MySQL itself remain
+unverified, so this backend stays experimental.
 
 Database writes are synchronous and serialized with home-state access. A slow
 database can delay callbacks; five-second socket timeouts are per I/O operation,
@@ -104,7 +106,7 @@ create tables and triggers. Set `MODERNHOME_TEST_MYSQL_HOST`, `PORT`, `USER`,
 `PASSWORD`, and `DATABASE` (all with the same prefix), then run:
 
 ```sh
-cargo test --features mysql real_database_round_trip_and_rollback -- --ignored
+cargo test real_database_round_trip_and_rollback -- --ignored
 ```
 
 The pure logic is unit-tested; GUI, teleport and event handling still require an in-game check. On a scratch server, test setting, renaming and deleting a home, teleport countdown and cancellation, admin permissions and a restart. Check the screens with a real client.
