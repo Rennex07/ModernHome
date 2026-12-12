@@ -3,8 +3,8 @@
 //! This port provides home-management commands and two configurable inventory
 //! screens. Homes are stored as JSON, or in a SQLite database when
 //! `database.yml` asks for it. Experimental MySQL/MariaDB storage uses the
-//! host's permission-controlled networking. Redis transport, offline player
-//! lookup and EssentialsX import are not implemented.
+//! host's permission-controlled networking. Offline owner names are stored in
+//! a local index; Redis transport and EssentialsX import are not implemented.
 //!
 //! Home destinations include both the world folder and dimension. Legacy records
 //! without a dimension are refused when their destination is ambiguous.
