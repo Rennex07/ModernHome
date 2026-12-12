@@ -8,7 +8,7 @@
 //! `home-limit-scan-max`. Limits are refreshed before menu actions so an open
 //! screen cannot retain a revoked grant.
 
-use pumpkin_plugin_api_v0_2::player::Player;
+use pumpkin_plugin_api::player::Player;
 
 /// The node that makes a player an admin: unlimited homes, no teleport delay.
 pub const ADMIN: &str = crate::USE_ADMIN;

@@ -24,9 +24,9 @@
 //! behaviours are reproduced rather than unified, because an admin who wrote
 //! `name: ""` on a home item and expected a blank name is relying on the first.
 
-use pumpkin_plugin_api_v0_2::ItemStack;
-use pumpkin_plugin_api_v0_2::item::ItemStackExt;
-use pumpkin_plugin_api_v0_2::text::TextComponent;
+use pumpkin_plugin_api::ItemStack;
+use pumpkin_plugin_api::item::ItemStackExt;
+use pumpkin_plugin_api::text::TextComponent;
 
 use crate::text;
 
@@ -168,16 +168,16 @@ pub async fn build_item(
     };
 
     let name = item.get("name").and_then(serde_norway::Value::as_str);
-    if let Some(name) = name {
-        if always_name || !name.is_empty() {
-            let rendered = text::apply(name, placeholders);
-            // Paper's `ColorUtils.color(applyPlaceholders(...))` at
-            // `HomesGuiConfig.java:168`: placeholders first, colour second, so a home
-            // named `&#FF0000` colours its own bed.
-            stack
-                .set_custom_name(Some(component(&text::decorate(&rendered))))
-                .await;
-        }
+    if let Some(name) = name
+        && (always_name || !name.is_empty())
+    {
+        let rendered = text::apply(name, placeholders);
+        // Paper's `ColorUtils.color(applyPlaceholders(...))` at
+        // `HomesGuiConfig.java:168`: placeholders first, colour second, so a home
+        // named `&#FF0000` colours its own bed.
+        stack
+            .set_custom_name(Some(component(&text::decorate(&rendered))))
+            .await;
     }
 
     let lore = item

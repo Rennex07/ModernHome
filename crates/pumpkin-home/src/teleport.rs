@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use pumpkin_plugin_api_v0_2::{Server, player::Player, world::World};
+use pumpkin_plugin_api::{Server, player::Player, world::World};
 
 use crate::state::Session;
 
@@ -319,7 +319,7 @@ pub async fn start(
 
     let task_viewer = viewer.clone();
     let live = Live {
-        task: pumpkin_plugin_api_v0_2::scheduler::schedule_repeating_task(
+        task: pumpkin_plugin_api::scheduler::schedule_repeating_task(
             crate::screens::COUNTDOWN_DELAY,
             crate::screens::COUNTDOWN_PERIOD,
             move |server| {
@@ -448,7 +448,7 @@ pub async fn countdown_tick(server: Server, viewer: &str) {
 /// lock must not be held across a host call.
 pub fn cancel(viewer: &str) {
     if let Some(task) = take(viewer) {
-        pumpkin_plugin_api_v0_2::scheduler::cancel_task(task);
+        pumpkin_plugin_api::scheduler::cancel_task(task);
     }
     recover(DESTINATIONS.lock()).remove(viewer);
 }

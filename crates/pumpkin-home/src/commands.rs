@@ -31,8 +31,8 @@
 //! admin - who has `Integer.MAX_VALUE` - that is two billion strings and an
 //! out-of-memory. See [`crate::lib`] for the bound this uses.
 
-use pumpkin_plugin_api_v0_2::command_wit::Number;
-use pumpkin_plugin_api_v0_2::{
+use pumpkin_plugin_api::command_wit::Number;
+use pumpkin_plugin_api::{
     Server,
     command::{
         Arg, CommandError, CommandSender, CommandSuggestion, CommandSuggestions, ConsumedArgs,
@@ -436,12 +436,12 @@ impl CommandHandler for Osee {
             say(&sender, &config, "admin-osee-usage", &[]);
             return done();
         };
-        let Some(target) = server.get_player_by_name(&target_name) else {
+        let Some((uuid, name)) = crate::owners::resolve(&server, &target_name) else {
             say(&sender, &config, "admin-player-not-found", &[]);
             return done();
         };
 
-        screens::show_homes(&player, state::uuid_of(&target), target.get_name()).await;
+        screens::show_homes(&player, uuid, name).await;
         done()
     }
 }

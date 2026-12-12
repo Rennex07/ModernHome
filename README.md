@@ -4,12 +4,7 @@ A Pumpkin Wasm port of [AdvancedHome](https://github.com/Rennex07/AdvancedHome).
 
 ## Build
 
-This is an **unreleased preview** targeting the **v0.2 plugin API** and
-**WASIp3**. Release testing is pending an official Pumpkin build with that API.
-
-The v0.2 SDK is not published yet, so the crate pins it to the exact upstream
-commit that carries it (upstream PR #3962). A component only loads on a server
-whose WIT matches the one it was built against, so the pin is not a preference.
+ModernHome targets [Pumpkin 0.3.0](https://github.com/Pumpkin-MC/Pumpkin/releases/tag/0.3.0%2B26.4-26.70) with the v0.2 plugin API and WASIp3. The build pins the SDK to that release commit.
 
 ```sh
 cargo test
@@ -21,8 +16,7 @@ Install `target/wasm32-wasip3/release/pumpkin_home.wasm` in the server's plugin 
 Use the Rust 1.100.0 toolchain pinned in `rust-toolchain.toml` and fetch dependencies
 with `cargo fetch --locked` before an offline build.
 
-A server built from released Pumpkin cannot load this plugin: the released
-builds leave the v0.2 API off, and the v0.1 API only accepts WASIp2.
+The homes list updates the open inventory when you change pages or set a home. The default menu shows page numbers in the navigation items.
 
 ### The SQLite backend
 
@@ -75,7 +69,7 @@ When upgrading from PumpkinHome, stop the server and copy `plugins/data/pumpkinh
 ## Usage
 
 - `/home` opens the homes screen; `/sethome` saves a home; `/delhome <number>` deletes one.
-- `/ahome reload`, `/ahome help`, `/ahome see <player>` and `/ahome osee <player>` are administrative commands.
+- `/ahome reload`, `/ahome help`, `/ahome see <player>` and `/ahome osee <name-or-uuid>` are administrative commands. `see` requires an online player. `osee` can open homes of previously observed players by their last known name, or existing home owners by UUID. Ambiguous names require UUIDs. For players seen before installation, copy Pumpkin's server data/usercache.json into the ModernHome plugin data directory and restart. The optional import adds historical UUID/name pairs without replacing newer observed names; home records are not migrated. The name index is local to the server.
 - `ModernHome:home` allows home commands and defaults to allowed.
 - `ModernHome:admin` allows `/ahome`, administrative actions, unlimited homes and instant teleports. It defaults to operator level 2; ordinary players are not shown `/ahome` in Pumpkin's command tree. Explicit permission denials are respected.
 - `ModernHome:limit.N` sets a home limit, for example `ModernHome:limit.10`. The largest granted N wins, up to `home-limit-scan-max` in the configuration. Non-admins without a limit grant get one home.
@@ -86,8 +80,8 @@ When upgrading from PumpkinHome, stop the server and copy `plugins/data/pumpkinh
 ## Differences and testing
 
 Homes use JSON by default, with optional SQLite and experimental MySQL/MariaDB
-backends. Redis cross-server transport, EssentialsX import and offline player
-lookup are not available. GUI behavior depends on Pumpkin's inventory API;
+backends. Redis cross-server transport and EssentialsX import
+are not available. GUI behavior depends on Pumpkin's inventory API;
 the close-screen workaround is Java-client-specific.
 
 New homes record both the world folder and dimension. Older home records are preserved; if their world name matches several loaded dimensions, teleporting is refused rather than guessing. Set those homes again in the correct dimension, or restore the correct dimension identifier from a trusted backup.
