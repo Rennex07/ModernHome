@@ -48,6 +48,7 @@ pub mod messages;
 pub mod mysql;
 #[cfg(feature = "mysql")]
 pub mod mysql_store;
+mod owners;
 pub mod permissions;
 pub mod screens;
 pub mod sounds;
@@ -161,6 +162,7 @@ impl Plugin for PumpkinHome {
         // `set` rather than `get_or_init`: `on_load` runs once, and a second
         // `get_or_init` would be silently wrong if it ever did not.
         state::set_folder(folder.clone());
+        owners::init(&folder);
 
         let loaded = config::load(&folder);
         for problem in &loaded.problems {
@@ -231,7 +233,10 @@ impl Plugin for PumpkinHome {
             false,
         );
         // Join and leave are bookkeeping.
-        context.register_event_handler::<PlayerJoinEvent, _>(OnJoin, EventPriority::Normal, false);
+        context.register_event_handler::<PlayerJoinEvent, _>(OnJoin, EventPriority::Normal, true);
+        for player in context.get_server().get_all_players() {
+            owners::remember(&player);
+        }
         context.register_event_handler::<PlayerLeaveEvent, _>(OnLeave, EventPriority::Low, false);
 
         let homes = state::player_count();
@@ -767,6 +772,7 @@ impl EventHandler<PlayerJoinEvent> for OnJoin {
         };
         // Paper's `onPlayerJoin` fed the cross-server teleporter, which has no
         // counterpart here.
+        owners::remember(&event.player);
         teleport::cancel(&state::uuid_of(&event.player));
     }
 }

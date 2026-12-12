@@ -436,12 +436,12 @@ impl CommandHandler for Osee {
             say(&sender, &config, "admin-osee-usage", &[]);
             return done();
         };
-        let Some(target) = server.get_player_by_name(&target_name) else {
+        let Some((uuid, name)) = crate::owners::resolve(&server, &target_name) else {
             say(&sender, &config, "admin-player-not-found", &[]);
             return done();
         };
 
-        screens::show_homes(&player, state::uuid_of(&target), target.get_name()).await;
+        screens::show_homes(&player, uuid, name).await;
         done()
     }
 }

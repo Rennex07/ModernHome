@@ -424,14 +424,18 @@ fn write_json(
     path: &std::path::Path,
     players: &BTreeMap<String, PlayerHomes>,
 ) -> Result<(), String> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let name = path
-        .file_name()
-        .ok_or_else(|| "homes path has no filename".to_string())?;
     let content = File {
         players: players.clone(),
     };
     let text = serde_json::to_vec_pretty(&content).map_err(|error| error.to_string())?;
+    write_atomic(path, &text)
+}
+
+pub(crate) fn write_atomic(path: &std::path::Path, text: &[u8]) -> Result<(), String> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let name = path
+        .file_name()
+        .ok_or_else(|| "data path has no filename".to_string())?;
 
     // A stale temporary file is never treated as a valid home store or overwritten.
     let (temporary, mut file) = loop {
@@ -449,7 +453,7 @@ fn write_json(
         }
     };
     let result = (|| {
-        file.write_all(&text)?;
+        file.write_all(text)?;
         file.sync_all()?;
         drop(file);
         std::fs::rename(&temporary, path)
