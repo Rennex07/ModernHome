@@ -9,13 +9,7 @@
 //! `unreachable!()` stubs, so everything in here traps rather than doing anything
 //! useful - which is exactly why no decision lives in here.
 //!
-//! ## A screen is rebuilt every time one is opened
-//!
-//! `player.open_gui(gui)` consumes the `Gui`, and there is no `get_gui()` back off
-//! the player, so there is nothing to edit in place even if there were. A screen is
-//! assembled from the session each time. Paper did the same: `openNewPage()`
-//! unregistered the old inventory, built a brand-new one and opened it, keeping
-//! only the page number and the loaded homes.
+//! Refreshing the homes list updates the inventory behind the open screen.
 //!
 //! ## One session, and which screen it is
 //!
@@ -25,13 +19,12 @@
 //! dropped when that screen closes. A viewer only ever has one open, so the
 //! question has one answer.
 
-use pumpkin_plugin_api_v0_2::ItemStack;
-use pumpkin_plugin_api_v0_2::Screen;
-use pumpkin_plugin_api_v0_2::common::ClickType;
-use pumpkin_plugin_api_v0_2::gui::Gui;
-use pumpkin_plugin_api_v0_2::java_packets::{CCloseContainer, ClientboundPacket};
-use pumpkin_plugin_api_v0_2::player::Player;
-use pumpkin_plugin_api_v0_2::text::TextComponent;
+use pumpkin_plugin_api::Screen;
+use pumpkin_plugin_api::common::ClickType;
+use pumpkin_plugin_api::gui::Gui;
+use pumpkin_plugin_api::player::Player;
+use pumpkin_plugin_api::text::TextComponent;
+use pumpkin_plugin_api::{Inventory, ItemStack};
 
 use crate::{
     config::Config,
@@ -101,7 +94,7 @@ pub async fn show_homes(viewer: &Player, target: String, target_name: String) {
         target_name,
         permissions::max_homes(viewer, config.limit_scan_max()).await,
     );
-    render_homes(&config, viewer, &session).await;
+    open_homes(&config, viewer, &session).await;
     sounds::play(&config, viewer, "ui-open");
 }
 
@@ -118,58 +111,49 @@ async fn open_for(viewer: &Player, gui: Gui) {
     state::end_reopen(&viewer_uuid);
 }
 
-/// Shuts whatever window `viewer` has open, by hand.
-///
-/// Paper closed the screen itself when a rename started (`viewer.closeInventory()`
-/// at `HomeGuiHandler.java:401`), so the player was looking at the world when the
-/// prompt asked for a name. There is no `close-inventory` in the v0.1 WIT, but the
-/// same packet can be written by hand: `java-player.send-packet` at `player.wit:1351`
-/// takes the whole `clientbound-packet` enum and `Close Container` is one of its
-/// variants, and a Java player is reachable from any player through `as-java`.
-///
-/// The catch is the window id. `increment_screen_handler_sync_id`
-/// (`entity/player.rs:5632-5636`) makes it `current % 100 + 1`, so an open window
-/// is always somewhere in `1..=100`, and `0` is the player's own inventory - and
-/// nothing in the WIT reports which one is open. So this sends the close for every
-/// id rather than guessing one: a close for a window the client does not have open
-/// is discarded, and the one that matches is the one that closes the screen.
-///
-/// 101 packets is wasteful, and this runs once per right-click on a home, so it is
-/// not on any path where it would be felt. A `sync-id` accessor on the player
-/// resource would let this send exactly one.
-///
-/// A Bedrock player has no `as-java`, so this does nothing for them and they close
-/// the screen themselves.
+/// Closes the current inventory before prompting for a new name.
 pub async fn close_screen(viewer: &Player) {
-    let Some(java) = viewer.as_java() else {
-        return;
-    };
-    for sync_id in 0..=100 {
-        java.send_packet(ClientboundPacket::CCloseContainer(CCloseContainer {
-            sync_id,
-        }))
-        .await;
-    }
+    viewer.close_inventory().await;
 }
 
-/// Rebuilds the homes screen from a session, shows it, and records it as the
-/// viewer's open screen.
-///
-/// Everything that comes back to the homes screen goes through here: a page
-/// change, a rename, a delete, and the confirmation screen's cancel and back
-/// buttons. Each of those built a *new* `HomeGuiHandler` in Paper, and a new one
-/// started at page one - so a caller that did not move the page must not.
-///
-/// The recorded session is `as_homes`, not the one passed in. Returning from the
-/// confirmation screen arrives here carrying `open: Confirm`, and installing that
-/// verbatim is a homes screen that renders and then ignores every click, because
-/// clicks are routed by `open`.
-pub async fn render_homes(config: &Config, viewer: &Player, session: &Session) {
-    // The session goes in first: `open_for` re-enters this plugin to fire the
-    // close event, and the close handler skips a marked viewer rather than
-    // clearing this one.
+/// Opens a fresh homes screen and retains its inventory for in-place redraws.
+pub(crate) async fn open_homes(config: &Config, viewer: &Player, session: &Session) {
+    let layout = config.homes_layout();
+    let gui = Gui::new(
+        layout.screen().unwrap_or(Screen::Generic9x6),
+        TextComponent::from_legacy_string_with_code(
+            &text::decorate(&homes_gui::title(config, session)),
+            text::CODE,
+        ),
+    );
+    let inventory = std::sync::Arc::new(gui.get_inventory().await);
+    let items = build_homes(config, session).await;
+    write_homes(&inventory, items).await;
     state::set_session(session.as_homes());
-    open_for(viewer, build_homes(config, session).await).await;
+    state::set_homes_inventory(&session.viewer, inventory);
+    open_for(viewer, gui).await;
+}
+
+/// Redraws the open homes inventory or opens it when returning from confirmation.
+pub async fn render_homes(config: &Config, viewer: &Player, session: &Session) {
+    if session.open == state::Open::Confirm {
+        open_homes(config, viewer, session).await;
+        return;
+    }
+    let Some(inventory) = state::homes_inventory(&session.viewer) else {
+        return;
+    };
+    let items = build_homes(config, session).await;
+    if !state::update_homes_session(session, &inventory) {
+        return;
+    }
+    write_homes(&inventory, items).await;
+}
+
+async fn write_homes(inventory: &Inventory, items: Vec<Option<ItemStack>>) {
+    for (slot, item) in items.into_iter().enumerate() {
+        inventory.set_item(slot as u32, item).await;
+    }
 }
 
 /// The homes screen a page change produces.
@@ -196,31 +180,15 @@ pub fn first_page(session: &Session) -> Session {
     next
 }
 
-/// Builds the homes screen's `Gui`.
-async fn build_homes(config: &Config, session: &Session) -> Gui {
+/// Builds the complete slot contents, including slots that must be cleared.
+async fn build_homes(config: &Config, session: &Session) -> Vec<Option<ItemStack>> {
     let layout = config.homes_layout();
     let homes = homes_of(session);
     let grid = homes_gui::plan(config, &homes, session, layout);
     let pages = grid.total_pages;
     let server_id = config.server_id();
 
-    // `allow_grab_items` and `allow_put_items` are deliberately never set. Paper set
-    // neither; nothing comes out of these screens because `OnClick` sets
-    // `cancelled = true` before it dispatches, which is what Paper did.
-    //
-    // They cannot be the cause of the cursor jumping to the centre on every update,
-    // which is worth writing down because it was the first thing blamed: both flags
-    // are read in exactly one place, the `on_slot_click` guard at
-    // `entity/player.rs:6256-6301`, and every read is `if !flag { cancel(); return }`.
-    // Nothing serialises them, so they never reach the client and cannot move a
-    // pointer.
-    let gui = Gui::new(
-        layout.screen().unwrap_or(Screen::Generic9x6),
-        TextComponent::from_legacy_string_with_code(
-            &text::decorate(&homes_gui::title(config, session)),
-            text::CODE,
-        ),
-    );
+    let mut items: Vec<_> = (0..layout.rows * 9).map(|_| None).collect();
 
     for (index, cell) in grid.cells.iter().enumerate() {
         let Some(bed) = grid.home_slots.get(index).copied() else {
@@ -263,34 +231,23 @@ async fn build_homes(config: &Config, session: &Session) -> Gui {
                 )))
                 .await;
         }
-        gui.set_item(bed, bed_item).await;
+        items[bed as usize] = Some(bed_item);
 
         // A bed on the bottom row of the layout has no row below it, so its home
         // has no delete button. The `if let` is that guard, which the Java
         // `if (dyeSlot >= 0)` also was.
         if let Some(dye) = grid.dye_slots.get(index).copied().flatten() {
-            gui.set_item(
-                dye,
-                item(config.homes_gui(), dye_key, &placeholders, true).await,
-            )
-            .await;
+            items[dye as usize] =
+                Some(item(config.homes_gui(), dye_key, &placeholders, true).await);
         }
     }
 
     let global = homes_gui::global(config, session, &homes, pages);
     if let Some(slot) = grid.previous {
-        gui.set_item(
-            slot,
-            item(config.homes_gui(), "previous-page", &global, true).await,
-        )
-        .await;
+        items[slot as usize] = Some(item(config.homes_gui(), "previous-page", &global, true).await);
     }
     if let Some(slot) = grid.next {
-        gui.set_item(
-            slot,
-            item(config.homes_gui(), "next-page", &global, true).await,
-        )
-        .await;
+        items[slot as usize] = Some(item(config.homes_gui(), "next-page", &global, true).await);
     }
 
     // Fillers last, over everything, with no button behind them. A filler that
@@ -299,18 +256,18 @@ async fn build_homes(config: &Config, session: &Session) -> Gui {
     // fillers were placed over it.
     for filler in items::fillers(config.homes_gui()) {
         if (filler.slot as usize) < layout.rows * 9 {
-            gui.set_item(filler.slot, filler_item(&filler, &global).await)
-                .await;
+            items[filler.slot as usize] = Some(filler_item(&filler, &global).await);
         }
     }
 
-    gui
+    items
 }
 
 /// Opens the delete-confirmation screen for `home`.
 pub async fn show_confirm(viewer: &Player, session: &Session, home: &Home) {
     let config = config();
     let confirm = Session::confirm(session, home.clone());
+    state::clear_homes_inventory(&session.viewer);
     state::set_session(confirm);
     open_for(viewer, build_confirm(&config, session, home).await).await;
 }
@@ -327,7 +284,6 @@ async fn build_confirm(config: &Config, session: &Session, home: &Home) -> Gui {
             text::CODE,
         ),
     );
-    // Left at the default, for the reason given in `build_homes`.
     gui.set_allow_grab_items(false).await;
     gui.set_allow_put_items(false).await;
 

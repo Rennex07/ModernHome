@@ -704,7 +704,7 @@ mod tests {
         assert_eq!(config.store_file(), "homes.json");
         assert_eq!(config.previous_page_slot(), 45);
         assert_eq!(config.next_page_slot(), 53);
-        assert_eq!(config.homes_title(), "Homes • Page %page%");
+        assert_eq!(config.homes_title(), "Homes");
         assert_eq!(config.confirm_title(), "Delete home?");
         assert!(config.multiple_pages());
     }

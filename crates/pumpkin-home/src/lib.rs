@@ -9,9 +9,7 @@
 //! Home destinations include both the world folder and dimension. Legacy records
 //! without a dimension are refused when their destination is ambiguous.
 //!
-//! The API has no close-inventory method; [`screens::close_screen`] uses a Java
-//! packet workaround. Bedrock viewers close the screen themselves. Teleports have
-//! no explicit success/cancellation result or destination chunk preload API.
+//! The server closes the current inventory when a rename starts.
 //!
 //! ## The screen identity problem
 //!
@@ -27,38 +25,16 @@
 //! [`homes_gui`], [`confirm_gui`] and [`teleport`], where they are tested without
 //! a server. This file wires them to the host and does the I/O.
 
-use pumpkin_plugin_api_v0_2::{
+use pumpkin_plugin_api::{
     Context, Plugin, PluginMetadata, Server,
     command::{ArgumentType, Command, CommandError, CommandNode, CommandSender, StringType},
-    events::{EventData, EventHandler, EventPriority, PlayerChatEvent, PlayerJoinEvent},
+    events::{
+        EntityDamageByEntityEvent, EventHandler, EventPriority, EventRef, InventoryClickEvent,
+        InventoryCloseEvent, PlayerChatEvent, PlayerJoinEvent, PlayerLeaveEvent,
+    },
     permission::{Permission, PermissionDefault, PermissionLevel},
     player::Player,
 };
-
-// The events this plugin listens to that the SDK does not ship a marker for.
-//
-// The SDK ships `PlayerJoinEvent`, `PlayerChatEvent` and `ServerTickStartEvent`;
-// the other three are added here with the SDK's own macro, so the marker, the
-// event type and the data record cannot drift apart.
-pumpkin_plugin_api_v0_2::define_event! {
-    /// A player left the server
-    PlayerLeaveEvent => pumpkin_plugin_api_v0_2::host::event::PlayerLeaveEventData
-}
-
-pumpkin_plugin_api_v0_2::define_event! {
-    /// A player clicked a slot in an inventory
-    InventoryClickEvent => pumpkin_plugin_api_v0_2::host::event::InventoryClickEventData
-}
-
-pumpkin_plugin_api_v0_2::define_event! {
-    /// A player closed an inventory
-    InventoryCloseEvent => pumpkin_plugin_api_v0_2::host::event::InventoryCloseEventData
-}
-
-pumpkin_plugin_api_v0_2::define_event! {
-    /// An entity was damaged by another entity
-    EntityDamageByEntityEvent => pumpkin_plugin_api_v0_2::host::event::EntityDamageByEntityEventData
-}
 
 pub mod commands;
 pub mod config;
@@ -163,8 +139,8 @@ impl Plugin for PumpkinHome {
                 //
                 // The host asks for these interactively on first load, and skips
                 // the plugin when it cannot ask.
-                pumpkin_plugin_api_v0_2::permissions::FS_READ_DATA.to_string(),
-                pumpkin_plugin_api_v0_2::permissions::FS_WRITE_DATA.to_string(),
+                pumpkin_plugin_api::permissions::FS_READ_DATA.to_string(),
+                pumpkin_plugin_api::permissions::FS_WRITE_DATA.to_string(),
                 // The MySQL and MariaDB backend needs to reach the database. The
                 // connection is to a TCP port, and the host that is named by a
                 // name rather than by an address needs a lookup as well.
@@ -173,14 +149,14 @@ impl Plugin for PumpkinHome {
                 // a plugin that keeps its homes in a file does not ask for the
                 // network at all.
                 #[cfg(feature = "mysql")]
-                pumpkin_plugin_api_v0_2::permissions::NETWORK_TCP_CONNECT.to_string(),
+                pumpkin_plugin_api::permissions::NETWORK_TCP_CONNECT.to_string(),
                 #[cfg(feature = "mysql")]
-                pumpkin_plugin_api_v0_2::permissions::NETWORK_DNS.to_string(),
+                pumpkin_plugin_api::permissions::NETWORK_DNS.to_string(),
             ],
         }
     }
 
-    async fn on_load(&self, context: Context) -> pumpkin_plugin_api_v0_2::Result<()> {
+    async fn on_load(&self, context: Context) -> pumpkin_plugin_api::Result<()> {
         let folder = context.get_data_folder();
         // `set` rather than `get_or_init`: `on_load` runs once, and a second
         // `get_or_init` would be silently wrong if it ever did not.
@@ -223,14 +199,20 @@ impl Plugin for PumpkinHome {
 
         let registered = register_nodes(&context);
 
-        context.register_command(home_command(), USE_HOME);
-        context.register_command(set_home_command(), USE_HOME);
-        context.register_command(del_home_command(), USE_HOME);
-        context.register_command(admin_command(), USE_ADMIN);
+        context
+            .register_command(home_command(), USE_HOME.to_owned())
+            .await;
+        context
+            .register_command(set_home_command(), USE_HOME.to_owned())
+            .await;
+        context
+            .register_command(del_home_command(), USE_HOME.to_owned())
+            .await;
+        context
+            .register_command(admin_command(), USE_ADMIN.to_owned())
+            .await;
 
-        // Chat is blocking, because a pending rename has to be able to swallow the
-        // message; a non-blocking handler's return value is discarded by the host,
-        // so `cancelled` would never be read back.
+        // Blocking handlers can cancel chat while a rename is pending.
         context.register_event_handler::<PlayerChatEvent, _>(OnChat, EventPriority::Normal, true);
         // Clicks are blocking for the same reason: the whole point is cancelling.
         context.register_event_handler::<InventoryClickEvent, _>(
@@ -262,7 +244,7 @@ impl Plugin for PumpkinHome {
         Ok(())
     }
 
-    async fn on_unload(&self, _context: Context) -> pumpkin_plugin_api_v0_2::Result<()> {
+    async fn on_unload(&self, _context: Context) -> pumpkin_plugin_api::Result<()> {
         // The homes are the only thing this plugin holds that the server is about
         // to shut down holding, and a clean unload is the last chance to write them.
         // Cancels nothing itself: the host drops the tasks with the instance.
@@ -346,14 +328,13 @@ fn register(context: &Context, node: &str, description: &str, default: Permissio
 struct OnChat;
 
 impl EventHandler<PlayerChatEvent> for OnChat {
-    async fn handle(
-        &self,
-        server: Server,
-        mut event: EventData<PlayerChatEvent>,
-    ) -> EventData<PlayerChatEvent> {
+    async fn handle(&self, server: Server, live_event: EventRef<'_, PlayerChatEvent>) {
+        let Ok(event) = live_event.get() else {
+            return;
+        };
         let viewer = state::uuid_of(&event.player);
         let Some(pending) = state::take_rename(&viewer) else {
-            return event;
+            return;
         };
 
         // Paper's `event.setCancelled(true)` comes immediately after the pending
@@ -362,18 +343,21 @@ impl EventHandler<PlayerChatEvent> for OnChat {
         // `send_cancellable!` skips the broadcast for a cancelled event
         // (`pumpkin-macros/src/lib.rs:144-163`), so this is what keeps the typed
         // name off the server.
-        event.cancelled = true;
+        if let Err(error) = live_event.update(|event| event.cancelled = true) {
+            tracing::error!("Could not cancel event: {error}");
+            return;
+        }
 
         let config = screens::config();
         if !permissions::can_manage(&event.player, &pending.target).await {
             screens::say(&config, &event.player, "no-permission", &[]);
-            return event;
+            return;
         }
         let mut name = text::strip_legacy_codes(&event.message).trim().to_string();
 
         if name.is_empty() {
             screens::say(&config, &event.player, "home-rename-empty", &[]);
-            return event;
+            return;
         }
         if name.chars().count() > HOME_NAME_LIMIT {
             // Paper's `substring(0, 30)`, which counts UTF-16 code units. Counting
@@ -402,7 +386,7 @@ impl EventHandler<PlayerChatEvent> for OnChat {
             Err(error) => {
                 tracing::error!("Could not rename home: {error}");
                 screens::say(&config, &event.player, "home-rename-fail", &[]);
-                return event;
+                return;
             }
         };
 
@@ -427,12 +411,13 @@ impl EventHandler<PlayerChatEvent> for OnChat {
             // on a closed inventory draws nothing - and the session is dropped when
             // the viewer closes the screen, so "no session" is exactly the
             // "screen is gone" case and is left alone rather than second-guessed.
-            if let Some(session) = state::session(&viewer) {
+            if let Some(session) = state::session(&viewer)
+                && session.open == state::Open::Homes
+            {
                 screens::render_homes(&config, &event.player, &session).await;
             }
         }
         let _ = server;
-        event
     }
 }
 
@@ -445,22 +430,24 @@ const HOME_NAME_LIMIT: usize = 30;
 struct OnClick;
 
 impl EventHandler<InventoryClickEvent> for OnClick {
-    async fn handle(
-        &self,
-        server: Server,
-        mut event: EventData<InventoryClickEvent>,
-    ) -> EventData<InventoryClickEvent> {
+    async fn handle(&self, server: Server, live_event: EventRef<'_, InventoryClickEvent>) {
+        let Ok(event) = live_event.get() else {
+            return;
+        };
         let viewer = state::uuid_of(&event.player);
         let Some(mut session) = state::session(&viewer) else {
-            return event;
+            return;
         };
         // Only our menus own these clicks. Leave every other inventory untouched.
-        event.cancelled = true;
+        if let Err(error) = live_event.update(|event| event.cancelled = true) {
+            tracing::error!("Could not cancel event: {error}");
+            return;
+        }
         let config = screens::config();
         if !permissions::can_manage(&event.player, &session.target).await {
             state::discard_rename(&viewer);
             screens::say(&config, &event.player, "no-permission", &[]);
-            return event;
+            return;
         }
         session.max_homes = permissions::max_homes(&event.player, config.limit_scan_max()).await;
         state::set_session(session.clone());
@@ -469,7 +456,7 @@ impl EventHandler<InventoryClickEvent> for OnClick {
         // handler compared against `inventory.getSize()`. A negative slot is the
         // player dropping a drag outside the window.
         if event.raw_slot < 0 {
-            return event;
+            return;
         }
         let slot = u32::try_from(event.raw_slot).unwrap_or(u32::MAX);
 
@@ -494,7 +481,6 @@ impl EventHandler<InventoryClickEvent> for OnClick {
                 }
             }
         }
-        event
     }
 }
 
@@ -599,7 +585,7 @@ async fn run_confirm(
             );
             // A delete always returned to page one, because a new handler was built.
             let next = screens::first_page(session);
-            screens::render_homes(config, player, &next).await;
+            screens::open_homes(config, player, &next).await;
         }
     }
 }
@@ -711,24 +697,22 @@ async fn teleport_to(
 struct OnClose;
 
 impl EventHandler<InventoryCloseEvent> for OnClose {
-    async fn handle(
-        &self,
-        _server: Server,
-        event: EventData<InventoryCloseEvent>,
-    ) -> EventData<InventoryCloseEvent> {
+    async fn handle(&self, _server: Server, event: EventRef<'_, InventoryCloseEvent>) {
+        let Ok(event) = event.get() else {
+            return;
+        };
         // A close we caused is not a departure. `open_gui` fires this event
         // re-entrantly for the screen it is replacing, so clearing the session
         // unconditionally would wipe the session belonging to the screen that is on
         // its way - and the next click would find nothing to dispatch on.
         let viewer = state::uuid_of(&event.player);
         if state::is_reopening(&viewer) {
-            return event;
+            return;
         }
         // Only the viewer's own screen goes. A pending rename is left alone: it is
         // not screen state, and Paper kept it across the close too - that is the
         // entire reason a rename survives a right-click.
         state::clear_session(&viewer);
-        event
     }
 }
 
@@ -742,17 +726,15 @@ impl EventHandler<InventoryCloseEvent> for OnClose {
 struct OnDamage;
 
 impl EventHandler<EntityDamageByEntityEvent> for OnDamage {
-    async fn handle(
-        &self,
-        server: Server,
-        event: EventData<EntityDamageByEntityEvent>,
-    ) -> EventData<EntityDamageByEntityEvent> {
+    async fn handle(&self, server: Server, event: EventRef<'_, EntityDamageByEntityEvent>) {
+        let Ok(event) = event.get() else {
+            return;
+        };
         for (id, _) in [(event.entity_id, ()), (event.damager_id, ())] {
             if let Some(player) = player_by_entity_id(&server, id) {
                 state::record_damage(&state::uuid_of(&player));
             }
         }
-        event
     }
 }
 
@@ -779,15 +761,13 @@ fn player_by_entity_id(server: &Server, id: i32) -> Option<Player> {
 struct OnJoin;
 
 impl EventHandler<PlayerJoinEvent> for OnJoin {
-    async fn handle(
-        &self,
-        _server: Server,
-        event: EventData<PlayerJoinEvent>,
-    ) -> EventData<PlayerJoinEvent> {
+    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerJoinEvent>) {
+        let Ok(event) = event.get() else {
+            return;
+        };
         // Paper's `onPlayerJoin` fed the cross-server teleporter, which has no
         // counterpart here.
         teleport::cancel(&state::uuid_of(&event.player));
-        event
     }
 }
 
@@ -795,11 +775,10 @@ impl EventHandler<PlayerJoinEvent> for OnJoin {
 struct OnLeave;
 
 impl EventHandler<PlayerLeaveEvent> for OnLeave {
-    async fn handle(
-        &self,
-        _server: Server,
-        event: EventData<PlayerLeaveEvent>,
-    ) -> EventData<PlayerLeaveEvent> {
+    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerLeaveEvent>) {
+        let Ok(event) = event.get() else {
+            return;
+        };
         let viewer = state::uuid_of(&event.player);
         // Java cleared only `lastDamageTime` and left `activeTasks` alone,
         // expecting the task's own offline check to clear it on the next tick. The
@@ -809,7 +788,6 @@ impl EventHandler<PlayerLeaveEvent> for OnLeave {
         teleport::cancel(&viewer);
         state::discard_rename(&viewer);
         state::clear_session(&viewer);
-        event
     }
 }
 
@@ -918,7 +896,7 @@ pub fn done() -> Result<i32, CommandError> {
 
 /// Sends a message and yields a failure count.
 pub fn soft_error(sender: &CommandSender, message: impl Into<String>) -> Result<i32, CommandError> {
-    sender.send_error(pumpkin_plugin_api_v0_2::text::TextComponent::text(
+    sender.send_error(pumpkin_plugin_api::text::TextComponent::text(
         &message.into(),
     ));
     Ok(1)
@@ -933,7 +911,7 @@ pub fn reply(
 ) {
     let rendered = messages::render(config, key, placeholders);
     sender.send_message(
-        pumpkin_plugin_api_v0_2::text::TextComponent::from_legacy_string_with_code(
+        pumpkin_plugin_api::text::TextComponent::from_legacy_string_with_code(
             &rendered,
             text::CODE,
         ),
@@ -946,7 +924,7 @@ pub fn reply(
 /// colliding with this one when the test harness links; dropping it entirely would
 /// fail the link outright with "failed to find export of function `init-plugin`".
 #[cfg(target_arch = "wasm32")]
-use pumpkin_plugin_api_v0_2::register_plugin;
+use pumpkin_plugin_api::register_plugin;
 
 #[cfg(target_arch = "wasm32")]
 register_plugin!(PumpkinHome);

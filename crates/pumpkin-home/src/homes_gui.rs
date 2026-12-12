@@ -36,7 +36,7 @@
 //! in the viewer's [`Session`](crate::state::Session), and a viewer only ever has
 //! one open at a time.
 
-use pumpkin_plugin_api_v0_2::common::ClickType;
+use pumpkin_plugin_api::common::ClickType;
 
 use crate::{
     config::Config,
@@ -290,13 +290,11 @@ pub enum Action {
 
 /// The homes screen's title, with its placeholders filled in.
 ///
-/// Build order is `%page%`, `%player%`, `%target%` - the order Paper's
-/// `buildTitle()` used. A target name that contains `%player%` is therefore
-/// substituted, and the reverse cannot happen.
+/// Navigation items show the current page while the inventory title stays fixed.
 #[must_use]
 pub fn title(config: &Config, session: &Session) -> String {
     text::apply(
-        &config.homes_title(),
+        &config.homes_title().replace(" • Page %page%", ""),
         &[
             ("%page%", session.page.to_string()),
             ("%player%", session.viewer_name.clone()),
@@ -611,8 +609,12 @@ mod tests {
     }
 
     #[test]
-    fn the_title_fills_in_the_page() {
-        assert_eq!(title(&Config::defaults(), &session(3)), "Homes • Page 1");
+    fn the_default_title_stays_the_same_on_every_page() {
+        let config = Config::defaults();
+        let mut menu = session(3);
+        assert_eq!(title(&config, &menu), "Homes");
+        menu.page = 2;
+        assert_eq!(title(&config, &menu), "Homes");
     }
 
     #[test]

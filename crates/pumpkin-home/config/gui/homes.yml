@@ -25,8 +25,8 @@
 #   %total_pages% - The total number of pages
 
 # Title of the homes GUI
-# Supports placeholders: %page%, %player%, %target%
-title: "Homes • Page %page%"
+# Supports %player% and %target%. Use page placeholders in navigation items.
+title: "Homes"
 
 # Whether to enable multiple pages when there are more homes than slots
 # If false, only the first page worth of homes will be shown
@@ -64,12 +64,14 @@ items:
   previous-page:
     name: '&bPrevious page'
     lore:
+      - '&7Page %page% of %total_pages%'
       - '&7Click to view the previous page.'
     material: "ARROW"
 
   next-page:
     name: '&bNext page'
     lore:
+      - '&7Page %page% of %total_pages%'
       - '&7Click to view the next page.'
     material: "ARROW"
 
