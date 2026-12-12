@@ -126,6 +126,8 @@ pub(crate) async fn open_homes(config: &Config, viewer: &Player, session: &Sessi
             text::CODE,
         ),
     );
+    gui.set_allow_grab_items(false).await;
+    gui.set_allow_put_items(false).await;
     let inventory = std::sync::Arc::new(gui.get_inventory().await);
     let items = build_homes(config, session).await;
     write_homes(&inventory, items).await;

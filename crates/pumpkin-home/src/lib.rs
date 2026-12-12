@@ -443,12 +443,22 @@ impl EventHandler<InventoryClickEvent> for OnClick {
         let Some(mut session) = state::session(&viewer) else {
             return;
         };
+        let config = screens::config();
+        let top_slots = match session.open {
+            state::Open::Homes => config.homes_layout().rows,
+            state::Open::Confirm => config.confirm_layout().rows,
+        } * 9;
+        // Permit ordinary pickup/placement in the player's own inventory. The
+        // GUI itself is locked against transfers; shift, drag and double-click
+        // paths touching menu slots still run through cancellation.
+        if player_inventory_click(event.raw_slot, top_slots, event.click_type) {
+            return;
+        }
         // Only our menus own these clicks. Leave every other inventory untouched.
         if let Err(error) = live_event.update(|event| event.cancelled = true) {
             tracing::error!("Could not cancel event: {error}");
             return;
         }
-        let config = screens::config();
         if !permissions::can_manage(&event.player, &session.target).await {
             state::discard_rename(&viewer);
             screens::say(&config, &event.player, "no-permission", &[]);
@@ -487,6 +497,22 @@ impl EventHandler<InventoryClickEvent> for OnClick {
             }
         }
     }
+}
+
+fn player_inventory_click(
+    slot: i16,
+    top_slots: usize,
+    click: pumpkin_plugin_api::events_wit::ClickType,
+) -> bool {
+    let Ok(slot) = usize::try_from(slot) else {
+        return false;
+    };
+    (top_slots..top_slots.saturating_add(36)).contains(&slot)
+        && matches!(
+            click,
+            pumpkin_plugin_api::events_wit::ClickType::Left
+                | pumpkin_plugin_api::events_wit::ClickType::Right
+        )
 }
 
 /// Runs what a click on the homes screen asked for.
@@ -998,6 +1024,18 @@ mod tests {
         // from a test because the `OnceLock` is still empty here and the early
         // return happens before any host call.
         assert_eq!(reload(), None);
+    }
+
+    #[test]
+    fn bottom_inventory_pickup_does_not_unlock_menu_transfers() {
+        use pumpkin_plugin_api::events_wit::ClickType;
+        assert!(player_inventory_click(81, 54, ClickType::Left));
+        assert!(player_inventory_click(54, 54, ClickType::Right));
+        assert!(!player_inventory_click(53, 54, ClickType::Left));
+        assert!(!player_inventory_click(90, 54, ClickType::Left));
+        assert!(!player_inventory_click(-999, 54, ClickType::Left));
+        assert!(!player_inventory_click(81, 54, ClickType::ShiftLeft));
+        assert!(!player_inventory_click(81, 54, ClickType::DoubleClick));
     }
 
     #[test]
