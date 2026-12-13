@@ -443,10 +443,19 @@ pub(crate) fn read_json(path: &std::path::Path) -> Result<BTreeMap<String, Playe
         }
     };
 
-    match serde_json::from_str::<File>(&text) {
-        Ok(file) => Ok(file.players),
-        Err(error) => Err(format!("{} is not valid: {error}", path.display())),
+    let value: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|error| format!("{} is not valid: {error}", path.display()))?;
+    // A file with content but no `players` key is a different shape, not an
+    // empty store. Reading it as empty and saving over it would destroy it.
+    if !text.trim().is_empty() && value.get("players").is_none() {
+        return Err(format!(
+            "{} is not a homes file: it has no `players` object",
+            path.display()
+        ));
     }
+    serde_json::from_value::<File>(value)
+        .map(|file| file.players)
+        .map_err(|error| format!("{} is not valid: {error}", path.display()))
 }
 
 /// Writes the homes to a JSON file, replacing it atomically.
@@ -569,6 +578,22 @@ mod tests {
                 .is_err()
         );
         assert!(destination.homes("a").is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_file_without_a_players_object_is_refused_rather_than_read_as_empty() {
+        let dir = temp();
+        let path = dir.join("homes.json");
+        // A valid JSON object of some other shape, which serde would read as an
+        // empty store if `players` were merely defaulted.
+        let content = r#"{"uuid-a": {"homes": []}}"#;
+        std::fs::write(&path, content).unwrap();
+        let mut store = store(&dir);
+        store.load();
+        assert!(store.has_problem(), "the shape mismatch is reported");
+        assert_eq!(store.player_count(), 0);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), content);
         let _ = std::fs::remove_dir_all(dir);
     }
 
