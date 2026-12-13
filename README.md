@@ -72,7 +72,7 @@ When upgrading from PumpkinHome, stop the server and copy `plugins/data/pumpkinh
 
 - `/home` opens the homes screen; `/home <number|name>` teleports to one of your homes (names are case-insensitive). `/homes` and `/h` are aliases. `/sethome` saves a home; `/delhome <number>` deletes one.
 - `/ahome reload`, `/ahome help`, `/ahome see <player>` and `/ahome osee <name-or-uuid>` are administrative commands. `see` requires an online player. `osee` can open homes of previously observed players by their last known name, or existing home owners by UUID. Ambiguous names require UUIDs. For players seen before installation, copy Pumpkin's server data/usercache.json into the ModernHome plugin data directory and restart. The optional import adds historical UUID/name pairs without replacing newer observed names; home records are not migrated. The name index is local to the server.
-- `/ahome import <json|mysql|mariadb|sqlite>` copies homes from another configured backend, skipping existing player and home number pairs. SQL sources must be included in the build.
+- `/ahome import <json|mysql|mariadb|sqlite>` copies homes from another configured backend, skipping existing player and home number pairs. SQL sources must be included in the build. Import does not apply per-player home limits, so an imported player may end up above theirs.
 - `ModernHome:home` allows home commands and defaults to allowed.
 - `ModernHome:admin` allows `/ahome`, administrative actions, unlimited homes and instant teleports. It defaults to operator level 2; ordinary players are not shown `/ahome` in Pumpkin's command tree. Explicit permission denials are respected.
 - `ModernHome:cooldown.bypass` bypasses the home teleport cooldown and defaults to operator level 2.
