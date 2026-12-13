@@ -551,8 +551,16 @@ pub fn load(folder: &str) -> Loaded {
 
     Loaded {
         value: Config {
-            homes_layout: Layout::homes(&string_list(&homes_gui, "layout")),
-            confirm_layout: ConfirmLayout::parse(&string_list(&confirm_gui, "gui-disposition")),
+            homes_layout: Layout::homes(&at_most_six_rows(
+                "gui/homes.yml",
+                string_list(&homes_gui, "layout"),
+                &mut problems,
+            )),
+            confirm_layout: ConfirmLayout::parse(&at_most_six_rows(
+                "gui/confirm.yml",
+                string_list(&confirm_gui, "gui-disposition"),
+                &mut problems,
+            )),
             main,
             messages,
             sounds,
@@ -562,6 +570,23 @@ pub fn load(folder: &str) -> Loaded {
             database,
         },
         problems,
+    }
+}
+
+/// Keeps a layout to the rows a chest screen can have, or drops it.
+///
+/// A longer layout used to be planned in full while the screen fell back to six
+/// rows, so items past the end were lost and clicks in the player's own
+/// inventory were treated as menu clicks. An empty list is the shipped default.
+fn at_most_six_rows(file: &str, lines: Vec<String>, problems: &mut Vec<String>) -> Vec<String> {
+    if lines.len() > 6 {
+        problems.push(format!(
+            "{file}: the layout has {} rows, but a chest screen holds at most 6; using the default",
+            lines.len()
+        ));
+        Vec::new()
+    } else {
+        lines
     }
 }
 
@@ -674,6 +699,30 @@ mod tests {
                 .contains("dimension")
         );
         assert_eq!(config.message("unknown-key"), "unknown-key");
+    }
+
+    #[test]
+    fn a_layout_taller_than_a_chest_is_refused_and_the_default_is_used() {
+        let folder = std::env::temp_dir().join(format!(
+            "modernhome-layout-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(folder.join("gui")).unwrap();
+        let seven_rows = "layout:\n".to_string() + &"  - \"---------\"\n".repeat(7);
+        std::fs::write(folder.join("gui").join("homes.yml"), seven_rows).unwrap();
+
+        let loaded = load(folder.to_str().unwrap());
+        assert!(
+            loaded
+                .problems
+                .iter()
+                .any(|problem| problem.starts_with("gui/homes.yml:"))
+        );
+        // The 7-row layout is dropped, and the parser's own default is used.
+        assert_eq!(loaded.value.homes_layout().rows, 6);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
