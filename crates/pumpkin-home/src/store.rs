@@ -463,8 +463,65 @@ pub(crate) fn read_json(path: &std::path::Path) -> Result<BTreeMap<String, Playe
         ));
     }
     serde_json::from_value::<File>(value)
-        .map(|file| file.players)
+        .map(|file| normalize_players(file.players))
         .map_err(|error| format!("{} is not valid: {error}", path.display()))
+}
+
+/// Normalizes the UUID keys of a homes map read from a backend.
+///
+/// The store looks a player up by the lower-case UUID string, so a key in any
+/// other case would hide that player's homes. A key that is not a UUID at all
+/// cannot belong to a player and is dropped, with a counted warning.
+pub(crate) fn normalize_players(
+    players: BTreeMap<String, PlayerHomes>,
+) -> BTreeMap<String, PlayerHomes> {
+    let mut normalized: BTreeMap<String, PlayerHomes> = BTreeMap::new();
+    let mut skipped = 0;
+    for (key, homes) in players {
+        let Some(uuid) = canonical_uuid(&key) else {
+            skipped += 1;
+            continue;
+        };
+        let entry = normalized.entry(uuid).or_default();
+        for home in homes.homes {
+            entry.insert(home);
+        }
+    }
+    if skipped != 0 {
+        tracing::warn!("skipped {skipped} homes record(s) whose UUID key is not a UUID");
+    }
+    normalized
+}
+
+/// The lower-case canonical form of a UUID key, or `None` when it is not one.
+///
+/// Host-free on purpose: this runs while the store loads, including in native
+/// tests where `uuid::parse` is a stub. Both the hyphenated and the plain
+/// thirty-two digit form are accepted, and the answer is always hyphenated.
+fn canonical_uuid(key: &str) -> Option<String> {
+    let key = key.to_ascii_lowercase();
+    let hyphenated = key.len() == 36
+        && key.bytes().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        });
+    let plain = key.len() == 32 && key.bytes().all(|byte| byte.is_ascii_hexdigit());
+    if !(hyphenated || plain) {
+        return None;
+    }
+    let digits: Vec<u8> = key.bytes().filter(u8::is_ascii_hexdigit).collect();
+    let digits = std::str::from_utf8(&digits).ok()?;
+    Some(format!(
+        "{}-{}-{}-{}-{}",
+        &digits[0..8],
+        &digits[8..12],
+        &digits[12..16],
+        &digits[16..20],
+        &digits[20..32]
+    ))
 }
 
 /// Writes the homes to a JSON file, replacing it atomically.
@@ -528,6 +585,10 @@ fn empty_homes() -> &'static PlayerHomes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A real UUID, for the tests that read a store back from a backend: a
+    /// non-UUID key is dropped on read.
+    const UUID_A: &str = "00000000-0000-4000-8000-00000000000a";
 
     /// A scratch store in a directory that is cleaned up afterwards.
     fn store(dir: &std::path::Path) -> Store {
@@ -617,16 +678,39 @@ mod tests {
     }
 
     #[test]
+    fn a_uuid_key_is_lowered_on_read_and_a_non_uuid_key_is_skipped() {
+        let dir = temp();
+        let path = dir.join("homes.json");
+        let upper = UUID_A.to_ascii_uppercase();
+        std::fs::write(
+            &path,
+            format!(
+                r#"{{"players":{{"{upper}":{{"homes":[{{"home_number":1}}]}},
+                    "{UUID_A}":{{"homes":[{{"home_number":2}}]}},
+                    "not-a-uuid":{{"homes":[{{"home_number":3}}]}}}}}}"#
+            ),
+        )
+        .unwrap();
+        let mut store = store(&dir);
+        store.load();
+        assert!(!store.has_problem());
+        // The two cases are one player, and the homes of both are kept.
+        assert_eq!(store.home_numbers(UUID_A), vec![1, 2]);
+        assert_eq!(store.player_count(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn a_home_survives_a_round_trip() {
         let dir = temp();
         let mut first = store(&dir);
-        first.set_home("uuid-a", home(1));
+        first.set_home(UUID_A, home(1));
         first.save().expect("saved");
 
         let mut second = store(&dir);
         second.load();
-        assert_eq!(second.home_numbers("uuid-a"), vec![1]);
-        let reads = second.with_player("uuid-a", |player| player.find(1).cloned());
+        assert_eq!(second.home_numbers(UUID_A), vec![1]);
+        let reads = second.with_player(UUID_A, |player| player.find(1).cloned());
         assert_eq!(reads, Some(home(1)));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -687,13 +771,13 @@ mod tests {
         let dir = temp();
         let mut store = store(&dir);
         let row = home(1).in_dimension("minecraft:the_nether".into());
-        store.update(|store| store.set_home("uuid-a", row)).unwrap();
+        store.update(|store| store.set_home(UUID_A, row)).unwrap();
         store
-            .update(|store| store.rename_home("uuid-a", 1, "Café"))
+            .update(|store| store.rename_home(UUID_A, 1, "Café"))
             .unwrap();
         let mut loaded = self::store(&dir);
         loaded.load();
-        let loaded_home = loaded.homes("uuid-a").unwrap().find(1).unwrap();
+        let loaded_home = loaded.homes(UUID_A).unwrap().find(1).unwrap();
         assert_eq!(loaded_home.name.as_deref(), Some("Café"));
         assert_eq!(
             loaded_home.dimension.as_deref(),
@@ -708,15 +792,15 @@ mod tests {
         let dir = temp();
         let mut store = store(&dir);
         store
-            .update(|store| store.set_home("uuid-a", home(1)))
+            .update(|store| store.set_home(UUID_A, home(1)))
             .unwrap();
         let stale = dir.join("homes.json.0.tmp");
         std::fs::write(&stale, "incomplete snapshot").unwrap();
         let mut loaded = self::store(&dir);
         loaded.load();
-        assert_eq!(loaded.home_numbers("uuid-a"), vec![1]);
+        assert_eq!(loaded.home_numbers(UUID_A), vec![1]);
         loaded
-            .update(|store| store.rename_home("uuid-a", 1, "safe"))
+            .update(|store| store.rename_home(UUID_A, 1, "safe"))
             .unwrap();
         assert_eq!(
             std::fs::read_to_string(stale).unwrap(),
@@ -887,6 +971,9 @@ mod tests {
     mod sqlite {
         use super::*;
 
+        /// A second real UUID, for the test that keeps two players apart.
+        const UUID_B: &str = "00000000-0000-4000-8000-00000000000b";
+
         fn database(dir: &std::path::Path) -> Store {
             Store::sqlite(dir.join("homes.db"))
         }
@@ -909,14 +996,14 @@ mod tests {
         fn a_home_survives_a_round_trip() {
             let dir = temp();
             let mut first = database(&dir);
-            first.set_home("uuid-a", home(1));
+            first.set_home(UUID_A, home(1));
             first.save().expect("saved");
 
             let mut second = database(&dir);
             second.load();
             assert!(!second.has_problem());
-            assert_eq!(second.home_numbers("uuid-a"), vec![1]);
-            let read = second.with_player("uuid-a", |player| player.find(1).cloned());
+            assert_eq!(second.home_numbers(UUID_A), vec![1]);
+            let read = second.with_player(UUID_A, |player| player.find(1).cloned());
             assert_eq!(read, Some(home(1)));
             let _ = std::fs::remove_dir_all(&dir);
         }
@@ -930,13 +1017,13 @@ mod tests {
             let row = home(1)
                 .in_dimension("minecraft:the_nether".to_string())
                 .in_dimension("minecraft:the_nether".to_string());
-            first.set_home("uuid-a", row);
-            assert!(first.rename_home("uuid-a", 1, "base"));
+            first.set_home(UUID_A, row);
+            assert!(first.rename_home(UUID_A, 1, "base"));
             first.save().expect("saved");
 
             let mut second = database(&dir);
             second.load();
-            let read = second.with_player("uuid-a", |player| player.find(1).cloned());
+            let read = second.with_player(UUID_A, |player| player.find(1).cloned());
             let read = read.expect("the home");
             assert_eq!(read.dimension.as_deref(), Some("minecraft:the_nether"));
             assert_eq!(read.name.as_deref(), Some("base"));
@@ -951,26 +1038,31 @@ mod tests {
             // out from under it.
             let dir = temp();
             let mut first = database(&dir);
-            first.set_home("uuid-a", home(1));
-            first.set_home("uuid-b", home(1));
+            first.set_home(UUID_A, home(1));
+            first.set_home(UUID_B, home(1));
             first.save().expect("saved");
 
             // A row written by something else, which a full rewrite would lose.
             let connection = rusqlite::Connection::open(dir.join("homes.db")).expect("open");
             connection
-                .execute("UPDATE player_homes SET x = 42.0 WHERE uuid = 'uuid-b'", [])
+                .execute(
+                    &format!("UPDATE player_homes SET x = 42.0 WHERE uuid = '{UUID_B}'"),
+                    [],
+                )
                 .expect("tampered");
             drop(connection);
 
             let mut second = database(&dir);
             second.load();
-            second.set_home("uuid-a", home(2));
+            second.set_home(UUID_A, home(2));
             second.save().expect("saved");
 
             let connection = rusqlite::Connection::open(dir.join("homes.db")).expect("open");
             let x: f64 = connection
                 .query_row(
-                    "SELECT x FROM player_homes WHERE uuid = 'uuid-b' AND home_number = 1",
+                    &format!(
+                        "SELECT x FROM player_homes WHERE uuid = '{UUID_B}' AND home_number = 1"
+                    ),
                     [],
                     |row| row.get(0),
                 )

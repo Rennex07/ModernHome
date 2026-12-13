@@ -117,7 +117,7 @@ impl Sqlite {
             players.entry(uuid).or_default().insert(home);
         }
 
-        Ok(players)
+        Ok(crate::store::normalize_players(players))
     }
 
     /// Writes the homes of the players in `touched`, and only those.
@@ -137,7 +137,12 @@ impl Sqlite {
         let transaction = self.connection.transaction()?;
 
         for uuid in touched {
-            transaction.execute("DELETE FROM player_homes WHERE uuid = ?1", [uuid])?;
+            // Keys are canonical in memory, but a row written in another case
+            // would survive a plain delete and reappear on the next load.
+            transaction.execute(
+                "DELETE FROM player_homes WHERE uuid = ?1 COLLATE NOCASE",
+                [uuid],
+            )?;
             let Some(player) = players.get(uuid) else {
                 continue;
             };

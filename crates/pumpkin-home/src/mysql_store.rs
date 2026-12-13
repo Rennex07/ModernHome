@@ -114,7 +114,7 @@ impl MySql {
             players.entry(uuid).or_default().insert(home);
         }
 
-        Ok(players)
+        Ok(crate::store::normalize_players(players))
     }
 
     /// Writes the homes of the players in `touched`, and only those.
@@ -333,7 +333,7 @@ mod tests {
     /// The rows the mock server answers a `SELECT` with.
     fn rows() -> Vec<Row> {
         vec![vec![
-            Some("uuid-a".to_string()),
+            Some("00000000-0000-4000-8000-00000000000a".to_string()),
             Some("1".to_string()),
             Some("world".to_string()),
             Some("minecraft:overworld".to_string()),
@@ -356,7 +356,7 @@ mod tests {
         let players = database.read_all().expect("the rows are read");
         assert_eq!(players.len(), 1);
         let home = players
-            .get("uuid-a")
+            .get("00000000-0000-4000-8000-00000000000a")
             .and_then(|homes| homes.find(1))
             .expect("the home is there");
         assert_eq!(home.world.as_deref(), Some("world"));
