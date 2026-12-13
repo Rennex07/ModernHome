@@ -684,6 +684,17 @@ async fn set_home(
         sounds::play(config, player, "error");
         return;
     }
+    let key = if session.self_view {
+        "home-set"
+    } else {
+        "home-set-admin"
+    };
+    screens::say(
+        config,
+        player,
+        key,
+        &[("%target%", session.target_name.clone())],
+    );
     screens::render_homes(config, player, session).await;
     let _ = server;
 }
