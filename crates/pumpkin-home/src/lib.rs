@@ -146,9 +146,10 @@ impl Plugin for PumpkinHome {
                 // connection is to a TCP port, and the host that is named by a
                 // name rather than by an address needs a lookup as well.
                 //
-                // These are only asked for in a build that has the backend, so
-                // a plugin that keeps its homes in a file does not ask for the
-                // network at all.
+                // These follow the build, not database.yml: the default build
+                // includes MySQL, so even a server that keeps its homes in a file
+                // asks for the network. Build with `--no-default-features` for a
+                // plugin that never does.
                 #[cfg(feature = "mysql")]
                 pumpkin_plugin_api::permissions::NETWORK_TCP_CONNECT.to_string(),
                 #[cfg(feature = "mysql")]
