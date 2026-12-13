@@ -67,6 +67,12 @@ pub struct Store {
     /// SQLite backend does: it rewrites exactly these players, so a change to
     /// one player's home does not touch another player's row.
     touched: BTreeSet<String>,
+    /// The players a running [`Store::update`] has changed, with their value
+    /// before it started, so a failed save restores exactly those.
+    ///
+    /// `None` outside an update. The outer value is put back when an update
+    /// finishes, so an update inside another one still rolls back on its own.
+    undo: Option<BTreeMap<String, Option<PlayerHomes>>>,
     /// The file the homes are read from and written to.
     path: PathBuf,
     backend: Backend,
@@ -101,6 +107,7 @@ impl Store {
             dirty: false,
             problem: false,
             touched: BTreeSet::new(),
+            undo: None,
             path: path.into(),
             backend: Backend::Json,
         }
@@ -122,6 +129,7 @@ impl Store {
                     dirty: false,
                     problem: false,
                     touched: BTreeSet::new(),
+                    undo: None,
                     path,
                     backend: Backend::Sqlite(sqlite),
                 },
@@ -157,6 +165,7 @@ impl Store {
                     dirty: false,
                     problem: false,
                     touched: BTreeSet::new(),
+                    undo: None,
                     path,
                     backend: Backend::MySql(mysql),
                 },
@@ -181,6 +190,7 @@ impl Store {
             dirty: false,
             problem: true,
             touched: BTreeSet::new(),
+            undo: None,
             path,
             backend: Backend::Broken { reason },
         }
@@ -266,6 +276,10 @@ impl Store {
     }
 
     /// Mutations become visible only when their complete snapshot is saved.
+    ///
+    /// A failed save restores every player the body changed, and only those:
+    /// the rollback keeps a per-player snapshot rather than a copy of the whole
+    /// map, which a routine one-home change would otherwise pay for.
     pub fn update<T>(&mut self, body: impl FnOnce(&mut Self) -> T) -> io::Result<T> {
         if self.problem {
             return Err(io::Error::new(
@@ -273,12 +287,23 @@ impl Store {
                 "homes could not be loaded; changes are disabled",
             ));
         }
-        let previous = self.players.clone();
         let dirty = self.dirty;
         let touched = self.touched.clone();
+        let outer = self.undo.replace(BTreeMap::new());
         let result = body(self);
+        let undo = self.undo.take().unwrap_or_default();
+        self.undo = outer;
         if let Err(error) = self.save() {
-            self.players = previous;
+            for (uuid, previous) in undo.into_iter().rev() {
+                match previous {
+                    Some(homes) => {
+                        self.players.insert(uuid, homes);
+                    }
+                    None => {
+                        self.players.remove(&uuid);
+                    }
+                }
+            }
             self.dirty = dirty;
             self.touched = touched;
             return Err(error);
@@ -343,6 +368,19 @@ impl Store {
         uuid: &str,
         body: impl FnOnce(&mut PlayerHomes) -> T,
     ) -> T {
+        // Keep the player's value from before the update first touched it. A
+        // second change to the same player in one update must not overwrite
+        // that with an intermediate value.
+        if self
+            .undo
+            .as_ref()
+            .is_some_and(|undo| !undo.contains_key(uuid))
+        {
+            let previous = self.players.get(uuid).cloned();
+            if let Some(undo) = &mut self.undo {
+                undo.insert(uuid.to_string(), previous);
+            }
+        }
         self.dirty = true;
         self.touched.insert(uuid.to_string());
         body(self.players.entry(uuid.to_string()).or_default())
@@ -772,6 +810,55 @@ mod tests {
             2,
             "failed temporary files are removed"
         );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_update_restores_every_player_it_touched() {
+        let dir = temp();
+        let mut store = store(&dir);
+        let other = "00000000-0000-4000-8000-00000000000b";
+        store
+            .update(|store| {
+                store.set_home(UUID_A, home(1));
+                store.set_home(other, home(2));
+            })
+            .unwrap();
+        let original = std::fs::read(&store.path).unwrap();
+
+        // A save that fails after the body changed both players, one of them
+        // twice, which is the case a per-player snapshot has to get right.
+        let store_path = store.path.clone();
+        store.path = dir.join("blocked");
+        std::fs::create_dir(&store.path).unwrap();
+        assert!(
+            store
+                .update(|store| {
+                    store.set_home(UUID_A, home(3));
+                    store.delete_home(UUID_A, 3);
+                    store.rename_home(other, 2, "renamed");
+                })
+                .is_err()
+        );
+        assert_eq!(store.home_numbers(UUID_A), vec![1]);
+        assert_eq!(store.home_numbers(other), vec![2]);
+        assert_eq!(
+            store.homes(other).unwrap().find(2).unwrap().name,
+            None,
+            "the rename was rolled back"
+        );
+
+        // A player that did not exist before leaves nothing behind either.
+        let fresh = "00000000-0000-4000-8000-00000000000c";
+        assert!(
+            store
+                .update(|store| store.set_home(fresh, home(1)))
+                .is_err()
+        );
+        assert!(store.homes(fresh).is_none());
+
+        store.path = store_path;
+        assert_eq!(std::fs::read(&store.path).unwrap(), original);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
