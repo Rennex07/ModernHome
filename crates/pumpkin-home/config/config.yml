@@ -7,6 +7,10 @@
 # Players with the ModernHome:admin permission bypass this delay.
 teleport-time: 5
 
+# Seconds between home teleports. Set to 0 to disable.
+# Players with ModernHome:cooldown.bypass bypass this cooldown.
+teleport-cooldown: 0
+
 # How long (in seconds) a player cannot teleport after taking damage (combat)
 # Set to 0 to disable combat delay entirely.
 combat-delay: 5

@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use pumpkin_plugin_api::{Server, player::Player, world::World};
 
@@ -179,6 +180,26 @@ pub fn viewer_of(session: &Session) -> &str {
     &session.viewer
 }
 
+static LAST_TELEPORT: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
+
+fn remaining_cooldown(last: Instant, now: Instant, seconds: u64) -> u64 {
+    let remaining =
+        Duration::from_secs(seconds).saturating_sub(now.saturating_duration_since(last));
+    remaining
+        .as_secs()
+        .saturating_add(u64::from(remaining.subsec_nanos() > 0))
+}
+
+fn cooldown_remaining(viewer: &str, seconds: u64) -> u64 {
+    recover(LAST_TELEPORT.lock())
+        .get(viewer)
+        .map_or(0, |last| remaining_cooldown(*last, Instant::now(), seconds))
+}
+
+fn record_teleport(viewer: &str) {
+    recover(LAST_TELEPORT.lock()).insert(viewer.to_string(), Instant::now());
+}
+
 /// One countdown and the host task that drives it.
 #[derive(Debug, Clone)]
 pub struct Live {
@@ -260,6 +281,7 @@ pub fn take(viewer: &str) -> Option<u32> {
 /// would make a reload's countdown bookkeeping wrong.
 pub fn clear() {
     recover(LIVE.lock()).clear();
+    recover(LAST_TELEPORT.lock()).clear();
 }
 
 /// Where a teleport is going.
@@ -303,8 +325,26 @@ pub async fn start(
     let viewer = crate::state::uuid_of(player);
     cancel(&viewer);
 
+    let remaining = cooldown_remaining(&viewer, config.teleport_cooldown());
+    if remaining > 0 {
+        let bypass = player
+            .has_permission(crate::permissions::COOLDOWN_BYPASS.to_string())
+            .await;
+        if !bypass {
+            crate::screens::say(
+                config,
+                player,
+                "teleport-cooldown",
+                &[("%time%", remaining.to_string())],
+            );
+            crate::sounds::play(config, player, "error");
+            return;
+        }
+    }
+
     if crate::permissions::is_admin(player).await {
         land(player, destination, world).await;
+        record_teleport(&viewer);
         crate::screens::say(config, player, "teleport-success", &[]);
         crate::sounds::play(config, player, "teleported");
         return;
@@ -425,6 +465,7 @@ pub async fn countdown_tick(server: Server, viewer: &str) {
                 return;
             };
             land(&player, destination, world).await;
+            record_teleport(viewer);
             crate::screens::say(&config, &player, "teleport-success", &[]);
             crate::screens::show(&config, &player, "teleport-success-actionbar", &[]);
             crate::sounds::play(&config, &player, "teleported");
@@ -476,6 +517,25 @@ mod tests {
         assert_eq!(
             countdown.tick_in_world((1.0, 64.0, 2.0), false, "world", "minecraft:overworld"),
             Some(Step::Teleport)
+        );
+    }
+
+    #[test]
+    fn cooldown_rounds_up_and_expires_at_the_deadline() {
+        let start = Instant::now();
+        assert_eq!(remaining_cooldown(start, start, 0), 0);
+        assert_eq!(remaining_cooldown(start, start, 5), 5);
+        assert_eq!(
+            remaining_cooldown(start, start + Duration::from_millis(1001), 5),
+            4
+        );
+        assert_eq!(
+            remaining_cooldown(start, start + Duration::from_secs(5), 5),
+            0
+        );
+        assert_eq!(
+            remaining_cooldown(start, start + Duration::from_secs(6), 5),
+            0
         );
     }
 

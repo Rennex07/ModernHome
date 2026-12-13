@@ -270,6 +270,14 @@ fn register_nodes(context: &Context) -> usize {
             registered += 1;
         }
     }
+    if register(
+        context,
+        permissions::COOLDOWN_BYPASS,
+        "Bypass home teleport cooldown.",
+        PermissionDefault::Op(PermissionLevel::Two),
+    ) {
+        registered += 1;
+    }
     registered
 }
 

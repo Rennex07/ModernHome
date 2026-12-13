@@ -39,6 +39,7 @@ home-rename-empty: "&cName cannot be empty!"
 home-rename-trimmed: "&cThis name is too long! Trimmed to 30 characters."
 home-rename-fail: "&cFailed to save the new home name. Your home was left unchanged."
 
+teleport-cooldown: "&cWait %time%s before teleporting home again."
 teleport-success: "&aTeleported to your home."
 teleport-success-actionbar: "&aTeleported..."
 teleport-countdown-actionbar: "&bTeleporting in &f%time%s&b..."

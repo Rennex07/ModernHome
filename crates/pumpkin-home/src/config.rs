@@ -176,6 +176,14 @@ impl Config {
             .map_or(DEFAULT_TELEPORT_TIME, |value| value as i32)
     }
 
+    /// Seconds between home teleports, or zero to disable the cooldown.
+    pub fn teleport_cooldown(&self) -> u64 {
+        self.main
+            .get("teleport-cooldown")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+    }
+
     /// `combat-delay`: how long after taking damage a teleport is refused.
     #[must_use]
     pub fn combat_delay(&self) -> i32 {

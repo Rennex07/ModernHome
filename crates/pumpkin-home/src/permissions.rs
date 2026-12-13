@@ -13,6 +13,8 @@ use pumpkin_plugin_api::player::Player;
 /// The node that makes a player an admin: unlimited homes, no teleport delay.
 pub const ADMIN: &str = crate::USE_ADMIN;
 
+pub const COOLDOWN_BYPASS: &str = "ModernHome:cooldown.bypass";
+
 /// The prefix of a per-player home limit, for example `ModernHome:limit.5`.
 pub const LIMIT_PREFIX: &str = "ModernHome:limit.";
 

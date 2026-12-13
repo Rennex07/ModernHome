@@ -75,8 +75,10 @@ When upgrading from PumpkinHome, stop the server and copy `plugins/data/pumpkinh
 - `/ahome import <json|mysql|mariadb|sqlite>` copies homes from another configured backend, skipping existing player and home number pairs. SQL sources must be included in the build.
 - `ModernHome:home` allows home commands and defaults to allowed.
 - `ModernHome:admin` allows `/ahome`, administrative actions, unlimited homes and instant teleports. It defaults to operator level 2; ordinary players are not shown `/ahome` in Pumpkin's command tree. Explicit permission denials are respected.
+- `ModernHome:cooldown.bypass` bypasses the home teleport cooldown and defaults to operator level 2.
 - `ModernHome:limit.N` sets a home limit, for example `ModernHome:limit.10`. The largest granted N wins, up to `home-limit-scan-max` in the configuration. Non-admins without a limit grant get one home.
 - Permission names are case-sensitive. Replace legacy `home.admin` grants with `ModernHome:admin` and `advancedhomes.limit.N` grants with `ModernHome:limit.N`. The former `ModernHome:ahome` root grant is replaced by `ModernHome:admin`.
+- `teleport-cooldown` in `config.yml` sets the time between home teleports in seconds (default `0`, disabled). The existing `teleport-time` controls the teleport countdown.
 - Messages, GUI layouts and sounds are configurable in the plugin data directory. Defaults are written only when files are missing: updating the plugin does not overwrite existing configurations.
 - The rename prompts are configured in `gui/homes.yml` using `home_rename` and `home_rename_actionbar`.
 
