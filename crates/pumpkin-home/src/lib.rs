@@ -473,8 +473,6 @@ impl EventHandler<InventoryClickEvent> for OnClick {
             screens::say(&config, &event.player, "no-permission", &[]);
             return;
         }
-        session.max_homes = permissions::max_homes(&event.player, config.limit_scan_max()).await;
-        state::set_session(session.clone());
 
         // `raw_slot` is the top inventory's own numbering, which is what the Java
         // handler compared against `inventory.getSize()`. A negative slot is the
@@ -488,10 +486,16 @@ impl EventHandler<InventoryClickEvent> for OnClick {
             state::Open::Homes => {
                 let config = screens::config();
                 let grid = screens::grid(&config, &session);
-                if let Some(action) = homes_gui::click(&grid, slot, event.click_type) {
-                    sounds::play(&config, &event.player, "ui-click");
-                    run(&server, &config, &session, &event.player, action).await;
-                }
+                let Some(action) = homes_gui::click(&grid, slot, event.click_type) else {
+                    return;
+                };
+                // Refreshed only for a click that does something, and still
+                // before it acts, so a revoked grant is not kept by an open menu.
+                session.max_homes =
+                    permissions::max_homes(&event.player, config.limit_scan_max()).await;
+                state::set_session(session.clone());
+                sounds::play(&config, &event.player, "ui-click");
+                run(&server, &config, &session, &event.player, action).await;
             }
             state::Open::Confirm => {
                 let config = screens::config();
@@ -500,9 +504,13 @@ impl EventHandler<InventoryClickEvent> for OnClick {
                 // one from inside its own handler. So `Confirm` and `Back` are silent
                 // and only `Accept` plays `ui-click`, which is what the Java's four
                 // branches did.
-                if let Some(button) = screens::confirm_click(slot) {
-                    run_confirm(&config, &session, &event.player, button).await;
-                }
+                let Some(button) = screens::confirm_click(slot) else {
+                    return;
+                };
+                session.max_homes =
+                    permissions::max_homes(&event.player, config.limit_scan_max()).await;
+                state::set_session(session.clone());
+                run_confirm(&config, &session, &event.player, button).await;
             }
         }
     }
