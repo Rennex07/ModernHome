@@ -93,6 +93,102 @@ impl CommandHandler for OpenHomes {
     }
 }
 
+fn resolve_home<'a>(homes: &'a crate::homes::PlayerHomes, input: &str) -> Option<&'a Home> {
+    if input.chars().all(|character| character.is_ascii_digit()) {
+        return input
+            .parse::<i32>()
+            .ok()
+            .and_then(|number| homes.find(number));
+    }
+    let name = input.to_lowercase();
+    homes.homes.iter().find(|home| {
+        home.name
+            .as_ref()
+            .is_some_and(|value| value.to_lowercase() == name)
+    })
+}
+
+pub struct GoHome;
+
+impl CommandHandler for GoHome {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        server: Server,
+        args: ConsumedArgs,
+    ) -> Result<i32, CommandError> {
+        let Some(player) = sender.as_player() else {
+            return not_a_player(&sender);
+        };
+        let Some(input) = word(&args, "home") else {
+            return done();
+        };
+        let viewer = state::uuid_of(&player);
+        let home = state::with_store(|store| {
+            store
+                .homes(&viewer)
+                .and_then(|homes| resolve_home(homes, &input))
+                .cloned()
+        });
+        let config = screens::config();
+        if let Some(home) = home {
+            crate::teleport_to(&server, &config, &player, &home).await;
+        } else {
+            say(&sender, &config, "home-not-exist", &[("%index%", input)]);
+            sounds::play(&config, &player, "error");
+        }
+        done()
+    }
+}
+
+pub struct HomeSuggestions;
+
+impl CommandSuggestionHandler for HomeSuggestions {
+    async fn suggest(
+        &self,
+        sender: CommandSender,
+        _server: Server,
+        request: SuggestionRequest,
+    ) -> CommandSuggestions {
+        let start = request
+            .input
+            .find(' ')
+            .map_or(request.start as usize, |index| index + 1);
+        let prefix = request.input[start..].to_lowercase();
+        let values = sender
+            .as_player()
+            .map(|player| {
+                let viewer = state::uuid_of(&player);
+                state::with_store(|store| {
+                    store
+                        .homes(&viewer)
+                        .map(|homes| {
+                            homes
+                                .homes
+                                .iter()
+                                .flat_map(|home| {
+                                    std::iter::once(home.home_number.to_string())
+                                        .chain(home.name.clone())
+                                })
+                                .filter(|value| value.to_lowercase().starts_with(&prefix))
+                                .map(|value| CommandSuggestion {
+                                    value,
+                                    tooltip: None,
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                })
+            })
+            .unwrap_or_default();
+        CommandSuggestions {
+            start: start as u32,
+            length: (request.input.len() - start) as u32,
+            values,
+        }
+    }
+}
+
 pub struct SetHome;
 
 impl CommandHandler for SetHome {
@@ -456,6 +552,31 @@ fn word(args: &ConsumedArgs, name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn home_argument_resolves_numbers_before_case_insensitive_names() {
+        let mut homes = crate::homes::PlayerHomes::default();
+        homes.insert(Home::new(
+            1,
+            None,
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0),
+            Some("2".into()),
+            None,
+        ));
+        homes.insert(Home::new(
+            2,
+            None,
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0),
+            Some("My Base".into()),
+            None,
+        ));
+        assert_eq!(resolve_home(&homes, "2").unwrap().home_number, 2);
+        assert_eq!(resolve_home(&homes, "my BASE").unwrap().home_number, 2);
+        assert!(resolve_home(&homes, "3").is_none());
+        assert!(resolve_home(&homes, "missing").is_none());
+    }
 
     #[test]
     fn the_first_free_slot_is_the_first_gap() {

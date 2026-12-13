@@ -823,6 +823,12 @@ impl EventHandler<PlayerLeaveEvent> for OnLeave {
     }
 }
 
+/// The rest of the input as one argument, because a home name can contain spaces.
+fn greedy_argument() -> &'static ArgumentType {
+    static TYPE: std::sync::OnceLock<ArgumentType> = std::sync::OnceLock::new();
+    TYPE.get_or_init(|| ArgumentType::String(StringType::Greedy))
+}
+
 /// The single-word argument type, shared by every command that takes a name.
 ///
 /// A `String(SingleWord)` rather than `Players`, so `/ahome osee` can name someone
@@ -850,7 +856,7 @@ pub fn names(command: &[&str]) -> Vec<String> {
     command.iter().map(|name| (*name).to_string()).collect()
 }
 
-/// `/home` and its aliases. Arguments are ignored, as they were in Paper.
+/// `/home` and its aliases, with an optional home number or name.
 ///
 /// The root **must** carry the handler, and that is not decoration: the dispatcher
 /// walks to the leaf node and then asks whether it has an executable command -
@@ -864,7 +870,13 @@ pub fn names(command: &[&str]) -> Vec<String> {
 /// Every root in this module carries an `.execute`, and
 /// `every_command_root_is_executable` is the test that keeps it that way.
 pub fn home_command() -> Command {
-    Command::new(&names(&HOME), "Open homes GUI").execute(commands::OpenHomes)
+    Command::new(&names(&HOME), "Open homes GUI")
+        .execute(commands::OpenHomes)
+        .then(
+            CommandNode::argument("home", greedy_argument())
+                .execute(commands::GoHome)
+                .suggest(commands::HomeSuggestions),
+        )
 }
 
 /// `/sethome`, which likewise needs its handler on the root - see [`home_command`].
