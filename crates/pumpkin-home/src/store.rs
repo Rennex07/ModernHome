@@ -365,10 +365,10 @@ impl Store {
 
     /// The same, with the homes mutable.
     ///
-    /// The `dirty` flag goes up on *every* call rather than only when the body
-    /// changes something. A save after a read-only call therefore rewrites the
-    /// file with identical content, which is harmless and is the price of not
-    /// asking the body whether it wrote.
+    /// This does not mark the store dirty: the callers that change something
+    /// do that themselves, so a call that finds nothing to change costs no
+    /// save. A body that writes without marking would be lost, so it is for
+    /// the mutating methods below rather than for arbitrary use.
     pub fn with_player_mut<T>(
         &mut self,
         uuid: &str,
@@ -387,9 +387,13 @@ impl Store {
                 undo.insert(uuid.to_string(), previous);
             }
         }
+        body(self.players.entry(uuid.to_string()).or_default())
+    }
+
+    /// Records that `uuid`'s homes changed and have to be saved.
+    fn mark_changed(&mut self, uuid: &str) {
         self.dirty = true;
         self.touched.insert(uuid.to_string());
-        body(self.players.entry(uuid.to_string()).or_default())
     }
 
     /// Reads a player's homes, or `None` when they have none.
@@ -413,6 +417,7 @@ impl Store {
     /// Adds or replaces one home and reports nothing - there is nothing to
     /// report, because an insert and an update are the same operation.
     pub fn set_home(&mut self, uuid: &str, home: Home) {
+        self.mark_changed(uuid);
         self.with_player_mut(uuid, |player| player.insert(home));
     }
 
@@ -422,6 +427,9 @@ impl Store {
     /// confirmation screen could tell "nothing happened" apart from "done".
     pub fn delete_home(&mut self, uuid: &str, number: i32) -> bool {
         let deleted = self.with_player_mut(uuid, |player| player.delete(number));
+        if deleted {
+            self.mark_changed(uuid);
+        }
         // Drop a player who has just lost their last home, so the file does
         // not grow one stale empty object per player who ever set one. This
         // also covers a delete that found nothing, which still created the
@@ -454,6 +462,9 @@ impl Store {
                 None => false,
             }
         });
+        if renamed {
+            self.mark_changed(uuid);
+        }
         // A rename of a home that is gone still created the entry.
         if self
             .players
@@ -479,13 +490,18 @@ impl Store {
     /// migration re-runnable. An already-set slot is left alone, because the
     /// Paper plugin never overwrote one on import.
     pub fn insert_batch(&mut self, uuid: &str, rows: impl IntoIterator<Item = Home>) {
+        let mut inserted = false;
         self.with_player_mut(uuid, |player| {
             for row in rows {
                 if player.find(row.home_number).is_none() {
                     player.insert(row);
+                    inserted = true;
                 }
             }
         });
+        if inserted {
+            self.mark_changed(uuid);
+        }
     }
 }
 
@@ -986,6 +1002,25 @@ mod tests {
         assert!(store.homes("uuid-a").is_none());
         assert!(!store.rename_home("uuid-a", 1, "name"));
         assert!(store.homes("uuid-a").is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_no_op_rename_or_delete_does_not_save() {
+        let dir = temp();
+        let mut store = store(&dir);
+        store
+            .update(|store| store.set_home(UUID_A, home(1)))
+            .unwrap();
+        // A save would recreate the file, so its absence proves none happened.
+        std::fs::remove_file(&store.path).unwrap();
+        assert!(!store.update(|store| store.delete_home(UUID_A, 9)).unwrap());
+        assert!(
+            !store
+                .update(|store| store.rename_home(UUID_A, 9, "name"))
+                .unwrap()
+        );
+        assert!(!store.path.exists(), "a no-op did not rewrite the store");
         let _ = std::fs::remove_dir_all(dir);
     }
 
