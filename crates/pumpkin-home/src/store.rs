@@ -53,6 +53,12 @@ pub struct File {
     pub players: BTreeMap<String, PlayerHomes>,
 }
 
+/// The same shape, borrowed, so a save does not copy the homes to write them.
+#[derive(Serialize)]
+struct FileRef<'a> {
+    players: &'a BTreeMap<String, PlayerHomes>,
+}
+
 /// The homes, and the file they live in.
 #[derive(Debug, Default)]
 pub struct Store {
@@ -579,10 +585,8 @@ fn write_json(
     path: &std::path::Path,
     players: &BTreeMap<String, PlayerHomes>,
 ) -> Result<(), String> {
-    let content = File {
-        players: players.clone(),
-    };
-    let text = serde_json::to_vec_pretty(&content).map_err(|error| error.to_string())?;
+    let text =
+        serde_json::to_vec_pretty(&FileRef { players }).map_err(|error| error.to_string())?;
     write_atomic(path, &text)
 }
 
