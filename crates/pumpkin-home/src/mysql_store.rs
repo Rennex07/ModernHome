@@ -65,6 +65,19 @@ impl MySql {
         Ok(Self { client, table })
     }
 
+    pub fn open_source(
+        host: &str,
+        port: u16,
+        user: &str,
+        password: &str,
+        database: &str,
+        table: &str,
+    ) -> Result<Self, Error> {
+        let table = identifier(table)?;
+        let client = Client::connect(host, port, user, password, database)?;
+        Ok(Self { client, table })
+    }
+
     /// Reads every home, grouped by the player they belong to.
     ///
     /// # Errors

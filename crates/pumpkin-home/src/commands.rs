@@ -474,10 +474,140 @@ fn help(sender: &CommandSender) -> Result<i32, CommandError> {
         "admin-help-help",
         "admin-help-see",
         "admin-help-osee",
+        "admin-help-import",
     ] {
         reply(sender, &config, key, &[]);
     }
     done()
+}
+
+fn source_backend(
+    name: &str,
+    current: crate::config::Storage,
+) -> Result<crate::config::Storage, &'static str> {
+    use crate::config::Storage;
+    let source = match name {
+        "json" => Storage::Json,
+        "sqlite" => Storage::Sqlite,
+        "mysql" | "mariadb" => Storage::MySql,
+        _ => return Err("Unknown source backend."),
+    };
+    if source == current {
+        return Err("Source and destination are the same backend.");
+    }
+    if (source == Storage::Sqlite && !cfg!(feature = "sqlite"))
+        || (source == Storage::MySql && !cfg!(feature = "mysql"))
+    {
+        return Err("Source backend is not included in this build.");
+    }
+    Ok(source)
+}
+
+fn read_source(
+    source: crate::config::Storage,
+    config: &Config,
+    folder: &str,
+) -> Result<std::collections::BTreeMap<String, crate::homes::PlayerHomes>, String> {
+    use crate::config::Storage;
+    match source {
+        Storage::Json => {
+            crate::store::read_json(&std::path::Path::new(folder).join(config.store_file()))
+        }
+        Storage::Sqlite => {
+            #[cfg(feature = "sqlite")]
+            {
+                crate::sqlite::Sqlite::open_source(
+                    &std::path::Path::new(folder).join(config.sqlite_file()),
+                )
+                .and_then(|db| db.read_all())
+                .map_err(|error| error.to_string())
+            }
+            #[cfg(not(feature = "sqlite"))]
+            {
+                Err("SQLite is not included in this build.".into())
+            }
+        }
+        Storage::MySql => {
+            #[cfg(feature = "mysql")]
+            {
+                crate::mysql_store::MySql::open_source(
+                    &config.mysql_host(),
+                    config.mysql_port()?,
+                    &config.mysql_user(),
+                    &config.mysql_password(),
+                    &config.mysql_database(),
+                    &config.mysql_table(),
+                )
+                .and_then(|mut db| db.read_all())
+                .map_err(|error| error.to_string())
+            }
+            #[cfg(not(feature = "mysql"))]
+            {
+                Err("MySQL is not included in this build.".into())
+            }
+        }
+        Storage::Invalid => Err("Unknown source backend.".into()),
+    }
+}
+
+pub struct Import;
+
+impl CommandHandler for Import {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        _server: Server,
+        args: ConsumedArgs,
+    ) -> Result<i32, CommandError> {
+        if !guard(&sender).await? {
+            return done();
+        }
+        let config = screens::config();
+        let Some(name) = word(&args, "source") else {
+            reply(&sender, &config, "admin-import-usage", &[]);
+            return done();
+        };
+        let current = state::with_store(|store| store.backend_type());
+        let source = match source_backend(&name, current) {
+            Ok(source) => source,
+            Err(reason) => {
+                reply(
+                    &sender,
+                    &config,
+                    "admin-import-error",
+                    &[("%error%", reason.to_string())],
+                );
+                return done();
+            }
+        };
+        let Some(folder) = state::folder() else {
+            return soft_error(&sender, "Plugin not initialized.");
+        };
+        let result = read_source(source, &config, &folder).and_then(|players| {
+            state::with_store(|store| store.import(players)).map_err(|error| error.to_string())
+        });
+        match result {
+            Ok((imported, skipped)) => reply(
+                &sender,
+                &config,
+                "admin-import-success",
+                &[
+                    ("%imported%", imported.to_string()),
+                    ("%skipped%", skipped.to_string()),
+                ],
+            ),
+            Err(error) => {
+                tracing::error!("Import failed: {error}");
+                reply(
+                    &sender,
+                    &config,
+                    "admin-import-error",
+                    &[("%error%", error)],
+                );
+            }
+        }
+        done()
+    }
 }
 
 pub struct See;
@@ -552,6 +682,22 @@ fn word(args: &ConsumedArgs, name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn import_refuses_current_unknown_and_uncompiled_backends() {
+        use crate::config::Storage;
+        assert!(source_backend("json", Storage::Json).is_err());
+        assert!(source_backend("mariadb", Storage::MySql).is_err());
+        assert!(source_backend("mysql", Storage::MySql).is_err());
+        assert!(source_backend("unknown", Storage::Json).is_err());
+        assert_eq!(source_backend("json", Storage::Sqlite), Ok(Storage::Json));
+        if !cfg!(feature = "sqlite") {
+            assert!(source_backend("sqlite", Storage::Json).is_err());
+        }
+        if !cfg!(feature = "mysql") {
+            assert!(source_backend("mysql", Storage::Json).is_err());
+        }
+    }
 
     #[test]
     fn home_argument_resolves_numbers_before_case_insensitive_names() {

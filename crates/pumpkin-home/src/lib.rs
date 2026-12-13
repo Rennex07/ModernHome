@@ -912,6 +912,11 @@ pub fn admin_command() -> Command {
         .then(CommandNode::literal("reload").execute(commands::Reload))
         .then(CommandNode::literal("help").execute(commands::Help))
         .then(
+            CommandNode::literal("import")
+                .execute(commands::Import)
+                .then(CommandNode::argument("source", word_argument()).execute(commands::Import)),
+        )
+        .then(
             CommandNode::literal("see")
                 .execute(commands::See)
                 .then(CommandNode::argument("player", word_argument()).execute(commands::See)),

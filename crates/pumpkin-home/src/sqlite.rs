@@ -71,6 +71,15 @@ impl Sqlite {
         })
     }
 
+    pub fn open_source(path: &Path) -> rusqlite::Result<Self> {
+        let connection =
+            Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        Ok(Self {
+            path: path.to_path_buf(),
+            connection,
+        })
+    }
+
     /// The file the database lives in.
     #[must_use]
     pub fn path(&self) -> &Path {

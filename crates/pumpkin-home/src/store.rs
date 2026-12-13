@@ -277,6 +277,39 @@ impl Store {
         Ok(result)
     }
 
+    pub fn backend_type(&self) -> crate::config::Storage {
+        match &self.backend {
+            Backend::Json => crate::config::Storage::Json,
+            #[cfg(feature = "sqlite")]
+            Backend::Sqlite(_) => crate::config::Storage::Sqlite,
+            #[cfg(feature = "mysql")]
+            Backend::MySql(_) => crate::config::Storage::MySql,
+            Backend::Broken { .. } => crate::config::Storage::Invalid,
+        }
+    }
+
+    pub fn import(&mut self, players: BTreeMap<String, PlayerHomes>) -> io::Result<(usize, usize)> {
+        self.update(|destination| {
+            let mut imported = 0;
+            let mut skipped = 0;
+            for (uuid, homes) in players {
+                for home in homes.homes {
+                    if destination
+                        .homes(&uuid)
+                        .and_then(|existing| existing.find(home.home_number))
+                        .is_some()
+                    {
+                        skipped += 1;
+                    } else {
+                        destination.set_home(&uuid, home);
+                        imported += 1;
+                    }
+                }
+            }
+            (imported, skipped)
+        })
+    }
+
     /// The player's homes, borrowing them in place.
     ///
     /// Returns an empty `PlayerHomes` for a player who has none, which is what
@@ -399,7 +432,7 @@ impl Store {
 /// An absent file is not an error: the plugin has simply never run here. A file
 /// that cannot be parsed is an error, and the file is left exactly as it is, so
 /// that the one loss an admin cannot undo never happens.
-fn read_json(path: &std::path::Path) -> Result<BTreeMap<String, PlayerHomes>, String> {
+pub(crate) fn read_json(path: &std::path::Path) -> Result<BTreeMap<String, PlayerHomes>, String> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -503,6 +536,40 @@ mod tests {
             None,
             None,
         )
+    }
+
+    #[test]
+    fn import_skips_existing_slots_and_counts_all_players() {
+        let dir = temp();
+        let mut destination = store(&dir);
+        destination
+            .update(|store| store.set_home("a", home(1)))
+            .unwrap();
+        let mut first = PlayerHomes::default();
+        first.insert(home(1));
+        first.insert(home(2));
+        let mut second = PlayerHomes::default();
+        second.insert(home(1));
+        let source = BTreeMap::from([("a".to_string(), first), ("b".to_string(), second)]);
+        assert_eq!(destination.import(source).unwrap(), (2, 1));
+        assert!(destination.homes("a").unwrap().find(2).is_some());
+        assert!(destination.homes("b").unwrap().find(1).is_some());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn failed_import_rolls_back_memory() {
+        let dir = temp();
+        let mut destination = Store::at(dir.join("missing").join("homes.json"));
+        let mut homes = PlayerHomes::default();
+        homes.insert(home(1));
+        assert!(
+            destination
+                .import(BTreeMap::from([("a".to_string(), homes)]))
+                .is_err()
+        );
+        assert!(destination.homes("a").is_none());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

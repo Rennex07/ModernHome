@@ -67,3 +67,8 @@ admin-help-osee: "&f/ahome osee <player> &7- Open a player's homes (offline)"
 
 delhome-usage: "&cUsage: /delhome <number>"
 delhome-invalid-number: "&cInvalid home number!"
+
+admin-import-usage: "&cUsage: /ahome import <json|mysql|mariadb|sqlite>"
+admin-import-success: "&aImported %imported% homes; skipped %skipped% existing homes."
+admin-import-error: "&cImport failed: %error%"
+admin-help-import: "&f/ahome import <json|mysql|mariadb|sqlite> &7- Import homes from another backend"

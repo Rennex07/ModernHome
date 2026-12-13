@@ -72,6 +72,7 @@ When upgrading from PumpkinHome, stop the server and copy `plugins/data/pumpkinh
 
 - `/home` opens the homes screen; `/home <number|name>` teleports to one of your homes (names are case-insensitive). `/homes` and `/h` are aliases. `/sethome` saves a home; `/delhome <number>` deletes one.
 - `/ahome reload`, `/ahome help`, `/ahome see <player>` and `/ahome osee <name-or-uuid>` are administrative commands. `see` requires an online player. `osee` can open homes of previously observed players by their last known name, or existing home owners by UUID. Ambiguous names require UUIDs. For players seen before installation, copy Pumpkin's server data/usercache.json into the ModernHome plugin data directory and restart. The optional import adds historical UUID/name pairs without replacing newer observed names; home records are not migrated. The name index is local to the server.
+- `/ahome import <json|mysql|mariadb|sqlite>` copies homes from another configured backend, skipping existing player and home number pairs. SQL sources must be included in the build.
 - `ModernHome:home` allows home commands and defaults to allowed.
 - `ModernHome:admin` allows `/ahome`, administrative actions, unlimited homes and instant teleports. It defaults to operator level 2; ordinary players are not shown `/ahome` in Pumpkin's command tree. Explicit permission denials are respected.
 - `ModernHome:limit.N` sets a home limit, for example `ModernHome:limit.10`. The largest granted N wins, up to `home-limit-scan-max` in the configuration. Non-admins without a limit grant get one home.
@@ -93,7 +94,7 @@ changes are rolled back in memory and reported to the player. A MySQL/MariaDB
 save error disables further writes until restart because a disconnected COMMIT
 may have an unknown outcome. Keep regular backups.
 
-The JSON and SQLite backends are two different files. Switching between them does not move the homes, and the file that is left behind is left exactly as it was.
+The JSON and SQLite backends are two different files. Switching between them does not move the homes, and the file that is left behind is left exactly as it was. Run `/ahome import <backend>` after switching to copy them into the new backend.
 
 Storage settings take effect after a restart. Each backend is intended for one
 plugin instance; the in-memory cache is not refreshed from other servers.
