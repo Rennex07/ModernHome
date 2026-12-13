@@ -336,9 +336,9 @@ mod tests {
             None,
         );
         home.dimension = None;
-        let touched = BTreeSet::from(["uuid-test".to_string()]);
+        let touched = BTreeSet::from(["00000000-0000-4000-8000-0000000000aa".to_string()]);
         let players = BTreeMap::from([(
-            "uuid-test".to_string(),
+            "00000000-0000-4000-8000-0000000000aa".to_string(),
             PlayerHomes {
                 homes: vec![home.clone()],
             },
@@ -347,7 +347,7 @@ mod tests {
         drop(store);
         let mut store = MySql::open(&host, port, &user, &password, &database, &table).unwrap();
         assert_eq!(
-            store.read_all().unwrap()["uuid-test"].homes,
+            store.read_all().unwrap()["00000000-0000-4000-8000-0000000000aa"].homes,
             vec![home.clone()]
         );
         client
@@ -362,16 +362,23 @@ mod tests {
         client.execute(&format!("CREATE TRIGGER `{trigger}` BEFORE INSERT ON `{table}` FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'test rollback'")).unwrap();
         assert!(store.write(&touched, &players).is_err());
         assert_eq!(
-            store.read_all().unwrap()["uuid-test"].homes,
+            store.read_all().unwrap()["00000000-0000-4000-8000-0000000000aa"].homes,
             vec![home.clone()]
         );
         client
             .execute(&format!("DROP TRIGGER `{trigger}`"))
             .unwrap();
         let mut oversized = players.clone();
-        oversized.get_mut("uuid-test").unwrap().homes[0].name = Some("x".repeat(70_000));
+        oversized
+            .get_mut("00000000-0000-4000-8000-0000000000aa")
+            .unwrap()
+            .homes[0]
+            .name = Some("x".repeat(70_000));
         assert!(store.write(&touched, &oversized).is_err());
-        assert_eq!(store.read_all().unwrap()["uuid-test"].homes, vec![home]);
+        assert_eq!(
+            store.read_all().unwrap()["00000000-0000-4000-8000-0000000000aa"].homes,
+            vec![home]
+        );
         store.write(&touched, &BTreeMap::new()).unwrap();
         assert!(store.read_all().unwrap().is_empty());
         drop(store);
