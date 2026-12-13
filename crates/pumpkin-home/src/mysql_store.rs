@@ -26,6 +26,36 @@ const COLUMNS: [&str; 11] = [
     "server_id",
 ];
 
+/// The most bytes one multi-row `INSERT` may take.
+///
+/// Well under the client's 16 MB packet cap and the usual 16 MB
+/// `max_allowed_packet`, and it leaves room for the statement's prefix.
+const INSERT_BYTES: usize = 1_000_000;
+
+/// The most rows one multi-row `INSERT` may hold.
+const INSERT_ROWS: usize = 1_000;
+
+/// One row's values, escaped exactly as a single-row `INSERT` wrote them.
+fn row_values(uuid: &str, home: &Home) -> String {
+    format!(
+        "({})",
+        [
+            quote(uuid),
+            home.home_number.to_string(),
+            nullable(&home.world),
+            nullable(&home.dimension),
+            home.x.to_string(),
+            home.y.to_string(),
+            home.z.to_string(),
+            home.yaw.to_string(),
+            home.pitch.to_string(),
+            nullable(&home.name),
+            nullable(&home.server_id),
+        ]
+        .join(", ")
+    )
+}
+
 /// An open MySQL or MariaDB database holding the homes.
 #[derive(Debug)]
 pub struct MySql {
@@ -161,27 +191,31 @@ impl MySql {
             let Some(player) = players.get(uuid) else {
                 continue;
             };
+            let prefix = format!(
+                "INSERT INTO `{}` ({}) VALUES ",
+                self.table,
+                COLUMNS.join(", ")
+            );
+            let mut values = String::new();
+            let mut rows = 0;
             for home in &player.homes {
-                let insert = format!(
-                    "INSERT INTO `{}` ({}) VALUES ({})",
-                    self.table,
-                    COLUMNS.join(", "),
-                    [
-                        quote(uuid),
-                        home.home_number.to_string(),
-                        nullable(&home.world),
-                        nullable(&home.dimension),
-                        home.x.to_string(),
-                        home.y.to_string(),
-                        home.z.to_string(),
-                        home.yaw.to_string(),
-                        home.pitch.to_string(),
-                        nullable(&home.name),
-                        nullable(&home.server_id),
-                    ]
-                    .join(", ")
-                );
-                self.client.execute(&insert)?;
+                let row = row_values(uuid, home);
+                // Flush before this statement would pass either limit. A single
+                // row longer than the byte limit is still sent, on its own.
+                if rows != 0 && (rows >= INSERT_ROWS || values.len() + row.len() + 2 > INSERT_BYTES)
+                {
+                    self.client.execute(&format!("{prefix}{values}"))?;
+                    values.clear();
+                    rows = 0;
+                }
+                if rows != 0 {
+                    values.push_str(", ");
+                }
+                values.push_str(&row);
+                rows += 1;
+            }
+            if rows != 0 {
+                self.client.execute(&format!("{prefix}{values}"))?;
             }
         }
         Ok(())
@@ -467,6 +501,122 @@ mod tests {
         let error = write_against(|sql| sql.starts_with("INSERT") || sql == "ROLLBACK")
             .expect_err("the insert fails");
         assert!(matches!(error, WriteError::Unknown(_)));
+    }
+
+    /// A home with the given slot and a fixed position.
+    fn home(number: i32) -> Home {
+        Home::new(
+            number,
+            Some("world".to_string()),
+            (1.0, 2.0, 3.0),
+            (0.0, 0.0),
+            None,
+            None,
+        )
+    }
+
+    /// Every statement the mock server received, in order.
+    fn statements(receiver: &std::sync::mpsc::Receiver<String>) -> Vec<String> {
+        std::iter::from_fn(|| {
+            receiver
+                .recv_timeout(std::time::Duration::from_millis(200))
+                .ok()
+        })
+        .collect()
+    }
+
+    /// Opens a mock database and drains the statements opening it sent.
+    fn mock_database() -> (MySql, std::sync::mpsc::Receiver<String>) {
+        let (host, port, receiver) = crate::mysql::testing::mock_server(rows());
+        let database = MySql::open(&host, port, "user", "secret", "database", "homes")
+            .expect("the database opens");
+        let _ = statements(&receiver);
+        (database, receiver)
+    }
+
+    #[test]
+    fn a_players_homes_are_one_insert() {
+        let (mut database, receiver) = mock_database();
+        let uuid = "00000000-0000-4000-8000-00000000000b";
+        let mut homes = PlayerHomes::default();
+        for number in 1..=3 {
+            homes.insert(home(number));
+        }
+        database
+            .write(
+                &BTreeSet::from([uuid.to_string()]),
+                &BTreeMap::from([(uuid.to_string(), homes)]),
+            )
+            .expect("the rows are written");
+
+        let seen = statements(&receiver);
+        assert_eq!(seen.len(), 4, "start, delete, insert, commit: {seen:?}");
+        assert!(seen[1].starts_with("DELETE"));
+        assert!(seen[2].starts_with("INSERT INTO `homes`"));
+        assert_eq!(
+            seen[2].matches(&quote(uuid)).count(),
+            3,
+            "one statement holds all three rows"
+        );
+    }
+
+    #[test]
+    fn a_long_home_list_is_split_at_the_row_limit() {
+        let (mut database, receiver) = mock_database();
+        let uuid = "00000000-0000-4000-8000-00000000000b";
+        let mut homes = PlayerHomes::default();
+        for number in 1..=INSERT_ROWS as i32 + 1 {
+            homes.insert(home(number));
+        }
+        database
+            .write(
+                &BTreeSet::from([uuid.to_string()]),
+                &BTreeMap::from([(uuid.to_string(), homes)]),
+            )
+            .expect("the rows are written");
+
+        let inserts = statements(&receiver)
+            .into_iter()
+            .filter(|sql| sql.starts_with("INSERT"))
+            .count();
+        assert_eq!(inserts, 2, "one row over the limit makes a second insert");
+    }
+
+    #[test]
+    fn a_wide_home_list_is_split_at_the_size_limit() {
+        let (mut database, receiver) = mock_database();
+        let uuid = "00000000-0000-4000-8000-00000000000b";
+        let mut homes = PlayerHomes::default();
+        for number in 1..=20 {
+            let name = "x".repeat(60_000);
+            homes.insert(Home::new(
+                number,
+                Some("world".to_string()),
+                (1.0, 2.0, 3.0),
+                (0.0, 0.0),
+                Some(name),
+                None,
+            ));
+        }
+        database
+            .write(
+                &BTreeSet::from([uuid.to_string()]),
+                &BTreeMap::from([(uuid.to_string(), homes)]),
+            )
+            .expect("the rows are written");
+
+        let inserts: Vec<String> = statements(&receiver)
+            .into_iter()
+            .filter(|sql| sql.starts_with("INSERT"))
+            .collect();
+        assert!(inserts.len() >= 2, "1.2 MB of values needs more than one");
+        for insert in &inserts {
+            assert!(
+                insert.len() <= INSERT_BYTES + 61_000,
+                "a statement stays near the limit: {} bytes",
+                insert.len()
+            );
+        }
     }
 
     #[test]
