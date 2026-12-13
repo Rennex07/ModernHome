@@ -973,12 +973,7 @@ pub fn reply(
     placeholders: &[(&'static str, String)],
 ) {
     let rendered = messages::render(config, key, placeholders);
-    sender.send_message(
-        pumpkin_plugin_api::text::TextComponent::from_legacy_string_with_code(
-            &rendered,
-            text::CODE,
-        ),
-    );
+    sender.send_message(messages::component(&rendered));
 }
 
 /// The `init-plugin` export a component needs, and nothing on a host build wants.

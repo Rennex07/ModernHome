@@ -41,10 +41,7 @@ pub fn render(config: &Config, key: &str, placeholders: &[(&'static str, String)
 /// visible is what lets an admin see which messages a config file controls.
 pub fn chat(config: &Config, player: &Player, key: &str, placeholders: &[(&'static str, String)]) {
     let rendered = render(config, key, placeholders);
-    player.send_system_message(
-        TextComponent::from_legacy_string_with_code(&rendered, text::CODE),
-        false,
-    );
+    player.send_system_message(component(&rendered), false);
 }
 
 /// Sends `key` to `player` on the actionbar.
@@ -55,10 +52,34 @@ pub fn actionbar(
     placeholders: &[(&'static str, String)],
 ) {
     let rendered = render(config, key, placeholders);
-    player.show_actionbar(TextComponent::from_legacy_string_with_code(
-        &rendered,
-        text::CODE,
-    ));
+    player.show_actionbar(component(&rendered));
+}
+
+/// Turns a rendered string into a component without feeding a bare `&` to the
+/// legacy parser.
+///
+/// The parser consumes the character after every `&`, valid code or not, so a
+/// message holding an ampersand that is not a colour code loses text. The string
+/// is split into code runs, which the parser handles, and literal runs, which are
+/// added as plain text.
+pub fn component(rendered: &str) -> TextComponent {
+    let runs = text::segments(rendered);
+    if runs.iter().all(|(is_code, _)| *is_code) {
+        return TextComponent::from_legacy_string_with_code(rendered, text::CODE);
+    }
+
+    let mut root = TextComponent::text("");
+    for (is_code, piece) in runs {
+        if is_code {
+            root = root.add_child(TextComponent::from_legacy_string_with_code(
+                &piece,
+                text::CODE,
+            ));
+        } else {
+            root = root.add_text(&piece);
+        }
+    }
+    root
 }
 
 /// The countdown's cancellation, which went to both channels.

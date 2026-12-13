@@ -129,26 +129,7 @@ pub fn plain(component: TextComponent) -> TextComponent {
 /// every name without a stray `&` - takes the single-call path and behaves exactly
 /// as before.
 pub fn component(rendered: &str) -> TextComponent {
-    let runs = text::segments(rendered);
-
-    let all_codes = runs.iter().all(|(is_code, _)| *is_code);
-    if all_codes {
-        return plain(TextComponent::from_legacy_string_with_code(
-            rendered,
-            text::CODE,
-        ));
-    }
-
-    let mut root = TextComponent::text("");
-    for (is_code, piece) in runs {
-        if is_code {
-            let child = TextComponent::from_legacy_string_with_code(&piece, text::CODE);
-            root = root.add_child(child);
-        } else {
-            root = root.add_text(&piece);
-        }
-    }
-    plain(root)
+    plain(crate::messages::component(rendered))
 }
 
 /// Builds one GUI item.
