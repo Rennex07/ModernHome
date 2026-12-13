@@ -94,11 +94,13 @@ impl CommandHandler for OpenHomes {
 }
 
 fn resolve_home<'a>(homes: &'a crate::homes::PlayerHomes, input: &str) -> Option<&'a Home> {
-    if input.chars().all(|character| character.is_ascii_digit()) {
-        return input
+    if input.chars().all(|character| character.is_ascii_digit())
+        && let Some(home) = input
             .parse::<i32>()
             .ok()
-            .and_then(|number| homes.find(number));
+            .and_then(|number| homes.find(number))
+    {
+        return Some(home);
     }
     let name = input.to_lowercase();
     homes.homes.iter().find(|home| {
@@ -722,6 +724,14 @@ mod tests {
         assert_eq!(resolve_home(&homes, "my BASE").unwrap().home_number, 2);
         assert!(resolve_home(&homes, "3").is_none());
         assert!(resolve_home(&homes, "missing").is_none());
+
+        // Slot 2 is gone, so "2" is a name again, and home 1 carries it.
+        homes.delete(2);
+        assert_eq!(
+            resolve_home(&homes, "2").unwrap().home_number,
+            1,
+            "an empty slot falls back to the name"
+        );
     }
 
     #[test]
