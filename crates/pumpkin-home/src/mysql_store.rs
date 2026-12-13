@@ -124,20 +124,29 @@ impl MySql {
     ///
     /// # Errors
     ///
-    /// Fails when a query cannot be run. Failed transactions are rolled back.
-    /// If the connection breaks during COMMIT, its outcome is unknown.
+    /// Fails when a query cannot be run. A failed transaction is rolled back and
+    /// reported as [`WriteError::RolledBack`], unless the rollback itself fails.
+    /// If the connection breaks during COMMIT, its outcome is unknown and is
+    /// reported as [`WriteError::Unknown`].
     pub fn write(
         &mut self,
         touched: &BTreeSet<String>,
         players: &BTreeMap<String, PlayerHomes>,
-    ) -> Result<(), Error> {
-        self.client.execute("START TRANSACTION")?;
-        let result = self.write_rows(touched, players);
-        if let Err(error) = result {
-            let _ = self.client.execute("ROLLBACK");
-            return Err(error);
+    ) -> Result<(), WriteError> {
+        // Nothing has been written yet, so a failure here leaves the database
+        // unchanged even though there is no transaction to roll back.
+        self.client
+            .execute("START TRANSACTION")
+            .map_err(WriteError::RolledBack)?;
+        if let Err(error) = self.write_rows(touched, players) {
+            // A rollback that itself fails leaves the outcome unknown.
+            return match self.client.execute("ROLLBACK") {
+                Ok(()) => Err(WriteError::RolledBack(error)),
+                Err(_) => Err(WriteError::Unknown(error)),
+            };
         }
-        self.client.execute("COMMIT")
+        // A broken COMMIT may or may not have committed.
+        self.client.execute("COMMIT").map_err(WriteError::Unknown)
     }
 
     fn write_rows(
@@ -177,6 +186,15 @@ impl MySql {
         }
         Ok(())
     }
+}
+
+/// Why a homes write failed.
+#[derive(Debug)]
+pub enum WriteError {
+    /// The transaction was rolled back, so the database is unchanged.
+    RolledBack(Error),
+    /// The connection broke during COMMIT, so whether it committed is unknown.
+    Unknown(Error),
 }
 
 /// The statement that creates the table.
@@ -414,6 +432,41 @@ mod tests {
             !seen.iter().any(|sql| sql.contains(&quote("uuid-a"))),
             "another player's row is not touched: {seen:?}"
         );
+    }
+
+    /// A write of one home for one player, against a server that may refuse.
+    fn write_against(fail: impl Fn(&str) -> bool + Send + 'static) -> Result<(), WriteError> {
+        let (host, port, _statements) = crate::mysql::testing::mock_server_with(rows(), fail);
+        let mut database = MySql::open(&host, port, "user", "secret", "database", "homes")
+            .expect("the database opens");
+        let uuid = "00000000-0000-4000-8000-00000000000b".to_string();
+        let players = BTreeMap::from([(
+            uuid.clone(),
+            PlayerHomes {
+                homes: vec![Home::new(1, None, (0.0, 0.0, 0.0), (0.0, 0.0), None, None)],
+            },
+        )]);
+        database.write(&BTreeSet::from([uuid]), &players)
+    }
+
+    #[test]
+    fn a_failed_insert_is_a_confirmed_rollback() {
+        // The rollback succeeds, so the database is known to be unchanged.
+        let error = write_against(|sql| sql.starts_with("INSERT")).expect_err("the insert fails");
+        assert!(matches!(error, WriteError::RolledBack(_)));
+    }
+
+    #[test]
+    fn a_failed_commit_has_an_unknown_outcome() {
+        let error = write_against(|sql| sql == "COMMIT").expect_err("the commit fails");
+        assert!(matches!(error, WriteError::Unknown(_)));
+    }
+
+    #[test]
+    fn a_failed_rollback_has_an_unknown_outcome() {
+        let error = write_against(|sql| sql.starts_with("INSERT") || sql == "ROLLBACK")
+            .expect_err("the insert fails");
+        assert!(matches!(error, WriteError::Unknown(_)));
     }
 
     #[test]

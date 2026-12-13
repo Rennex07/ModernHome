@@ -643,6 +643,18 @@ pub(crate) mod testing {
     /// result set for every `SELECT`. Every statement it is sent is sent on
     /// the channel, so a test can see what the client asked for.
     pub fn mock_server(rows: Vec<Row>) -> (String, u16, mpsc::Receiver<String>) {
+        mock_server_with(rows, |_| false)
+    }
+
+    /// Like [`mock_server`], but `fail` decides which statements the server
+    /// refuses with an error packet.
+    ///
+    /// The statement is still sent on the channel first, so a test can see what
+    /// was refused.
+    pub fn mock_server_with(
+        rows: Vec<Row>,
+        fail: impl Fn(&str) -> bool + Send + 'static,
+    ) -> (String, u16, mpsc::Receiver<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("the mock server binds");
         let address = listener
             .local_addr()
@@ -684,6 +696,11 @@ pub(crate) mod testing {
                 }
                 let sql = String::from_utf8_lossy(&request[1..]).to_string();
                 let _ = sender.send(sql.clone());
+
+                if fail(&sql) {
+                    write_packet(&mut stream, &[0xff, 0x01, 0x04]);
+                    continue;
+                }
 
                 if sql.starts_with("SELECT") {
                     let engine_rows = vec![vec![Some("InnoDB".to_string())]];

@@ -225,6 +225,8 @@ impl Store {
                 "homes could not be loaded; refusing to overwrite them",
             ));
         }
+        #[cfg(feature = "mysql")]
+        let mut unknown = false;
         let written: Result<(), String> = match &mut self.backend {
             Backend::Json => write_json(&self.path, &self.players),
             #[cfg(feature = "sqlite")]
@@ -232,9 +234,14 @@ impl Store {
                 .write(&self.touched, &self.players)
                 .map_err(|error| error.to_string()),
             #[cfg(feature = "mysql")]
-            Backend::MySql(mysql) => mysql
-                .write(&self.touched, &self.players)
-                .map_err(|error| error.to_string()),
+            Backend::MySql(mysql) => match mysql.write(&self.touched, &self.players) {
+                Ok(()) => Ok(()),
+                Err(crate::mysql_store::WriteError::RolledBack(error)) => Err(error.to_string()),
+                Err(crate::mysql_store::WriteError::Unknown(error)) => {
+                    unknown = true;
+                    Err(error.to_string())
+                }
+            },
             Backend::Broken { reason } => Err(reason.clone()),
         };
 
@@ -245,10 +252,12 @@ impl Store {
                 Ok(())
             }
             Err(reason) => {
-                // A transport failure during COMMIT has an unknown outcome.
-                // Do not accept more changes against a possibly stale snapshot.
+                // A confirmed rollback changed nothing, so more writes can be
+                // tried. A transport failure during COMMIT has an unknown
+                // outcome, and no more changes may be accepted against a
+                // possibly stale snapshot.
                 #[cfg(feature = "mysql")]
-                if matches!(self.backend, Backend::MySql(_)) {
+                if unknown {
                     self.problem = true;
                 }
                 Err(io::Error::other(reason))
