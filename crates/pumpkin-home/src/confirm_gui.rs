@@ -90,10 +90,14 @@ pub struct Screen {
 
 impl Screen {
     /// The button a slot carries, if any.
+    ///
+    /// Searched from the end because items are placed in file order and the
+    /// last one is what the player sees in the slot.
     #[must_use]
     pub fn button_at(&self, slot: u32) -> Option<Button> {
         self.cells
             .iter()
+            .rev()
             .find(|cell| cell.slot == slot)
             .and_then(|cell| cell.button)
     }
@@ -306,6 +310,27 @@ mod tests {
             ),
             "the item is still there"
         );
+    }
+
+    #[test]
+    fn a_shared_slot_routes_to_the_item_that_is_displayed() {
+        // Items are placed in file order, so when two want the same slot the
+        // later one is drawn over the earlier. Clicking must follow the one on
+        // screen, not the one underneath it.
+        let mut edited = config().confirm_gui().clone();
+        if let Some(items) = edited
+            .get_mut("items")
+            .and_then(serde_norway::Value::as_mapping_mut)
+            && let Some(cancel) = items.get_mut("cancel-update")
+            && let Some(cancel) = cancel.as_mapping_mut()
+        {
+            cancel["symbol"] = serde_norway::Value::String("a".into());
+        }
+        let screen = plan(&edited, &layout());
+
+        // Both the cancel and the confirm item land in slot 15, and the
+        // confirm item is the later one.
+        assert_eq!(screen.button_at(15), Some(Button::Accept));
     }
 
     #[test]
