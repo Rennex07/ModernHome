@@ -532,7 +532,12 @@ async fn run(
     action: homes_gui::Action,
 ) {
     match action {
-        homes_gui::Action::Teleport { home } => teleport_to(server, config, player, &home).await,
+        homes_gui::Action::Teleport { home } => {
+            // The original closed the screen first, so the countdown it shows
+            // on the actionbar is actually visible.
+            screens::close_screen(player).await;
+            teleport_to(server, config, player, &home).await
+        }
         homes_gui::Action::Rename { number } => {
             // Recorded **before** anything else, and cleared on the way out, so the
             // next chat message is the name. Paper closed the screen first and
