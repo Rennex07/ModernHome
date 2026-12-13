@@ -31,7 +31,6 @@
 //! admin - who has `Integer.MAX_VALUE` - that is two billion strings and an
 //! out-of-memory. See [`crate::lib`] for the bound this uses.
 
-use pumpkin_plugin_api::command_wit::Number;
 use pumpkin_plugin_api::{
     Server,
     command::{
@@ -351,10 +350,9 @@ impl CommandHandler for Delete {
 
 fn number_of(args: &ConsumedArgs) -> Option<i32> {
     match args.get_value("number") {
-        Arg::Num(Ok(Number::Int32(value))) => Some(value),
-        Arg::Num(Ok(Number::Int64(value))) => i32::try_from(value).ok(),
-        // A float is not what `/delhome` takes.
-        Arg::Num(_) | Arg::Simple(_) => None,
+        // The argument is a single word so that a non-number reaches this
+        // handler and gets `delhome-invalid-number`, as `Integer.parseInt` did.
+        Arg::Simple(value) => value.parse().ok(),
         _ => None,
     }
 }

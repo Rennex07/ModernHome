@@ -862,16 +862,6 @@ fn word_argument() -> &'static ArgumentType {
     TYPE.get_or_init(|| ArgumentType::String(StringType::SingleWord))
 }
 
-/// An integer argument type, for `/delhome <number>`.
-///
-/// `Integer(None, None)` so the parser accepts any integer and the *command* decides
-/// what is missing, which is what Paper's `args.length != 1` check did. An optional
-/// argument would make the node's own execute fire for the bare form.
-fn integer_argument() -> &'static ArgumentType {
-    static TYPE: std::sync::OnceLock<ArgumentType> = std::sync::OnceLock::new();
-    TYPE.get_or_init(|| ArgumentType::Integer((None, None)))
-}
-
 /// A command's names, in the order the host wants them.
 ///
 /// First is primary, rest are aliases, and the host makes that split itself
@@ -920,7 +910,7 @@ pub fn del_home_command() -> Command {
     Command::new(&names(&DEL_HOME), "Delete a home")
         .execute(commands::DeleteUsage)
         .then(
-            CommandNode::argument("number", integer_argument())
+            CommandNode::argument("number", word_argument())
                 .execute(commands::Delete)
                 .suggest(commands::HomeNumbers),
         )
