@@ -369,16 +369,16 @@ impl Store {
     /// confirmation screen could tell "nothing happened" apart from "done".
     pub fn delete_home(&mut self, uuid: &str, number: i32) -> bool {
         let deleted = self.with_player_mut(uuid, |player| player.delete(number));
-        if deleted {
-            // Drop a player who has just lost their last home, so the file does
-            // not grow one stale empty object per player who ever set one.
-            if self
-                .players
-                .get(uuid)
-                .is_some_and(|player| player.homes.is_empty())
-            {
-                self.players.remove(uuid);
-            }
+        // Drop a player who has just lost their last home, so the file does
+        // not grow one stale empty object per player who ever set one. This
+        // also covers a delete that found nothing, which still created the
+        // entry.
+        if self
+            .players
+            .get(uuid)
+            .is_some_and(|player| player.homes.is_empty())
+        {
+            self.players.remove(uuid);
         }
         deleted
     }
@@ -388,7 +388,7 @@ impl Store {
     /// `HomeManager.renameHome` used an `UPDATE ... SET name = ?`, so a home that
     /// is not there yields `false` and no message.
     pub fn rename_home(&mut self, uuid: &str, number: i32, name: &str) -> bool {
-        self.with_player_mut(uuid, |player| {
+        let renamed = self.with_player_mut(uuid, |player| {
             match player
                 .homes
                 .iter_mut()
@@ -400,7 +400,16 @@ impl Store {
                 }
                 None => false,
             }
-        })
+        });
+        // A rename of a home that is gone still created the entry.
+        if self
+            .players
+            .get(uuid)
+            .is_some_and(|player| player.homes.is_empty())
+        {
+            self.players.remove(uuid);
+        }
+        renamed
     }
 
     /// The slot numbers a player has taken, ascending.
@@ -781,6 +790,19 @@ mod tests {
         assert_eq!(store.player_count(), 0);
         assert!(!store.delete_home("uuid-a", 1), "nothing to delete twice");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_delete_or_rename_leaves_no_empty_player_behind() {
+        // Both operations create the entry before they find out there is
+        // nothing to change, so a failure must not persist an empty object.
+        let dir = temp();
+        let mut store = store(&dir);
+        assert!(!store.delete_home("uuid-a", 1));
+        assert!(store.homes("uuid-a").is_none());
+        assert!(!store.rename_home("uuid-a", 1, "name"));
+        assert!(store.homes("uuid-a").is_none());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
