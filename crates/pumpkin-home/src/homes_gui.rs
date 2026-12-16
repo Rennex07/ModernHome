@@ -290,11 +290,12 @@ pub enum Action {
 
 /// The homes screen's title, with its placeholders filled in.
 ///
-/// Navigation items show the current page while the inventory title stays fixed.
+/// Build order is `%page%`, `%player%`, `%target%` - the order Paper's
+/// `buildTitle()` used.
 #[must_use]
 pub fn title(config: &Config, session: &Session) -> String {
     text::apply(
-        &config.homes_title().replace(" • Page %page%", ""),
+        &config.homes_title(),
         &[
             ("%page%", session.page.to_string()),
             ("%player%", session.viewer_name.clone()),
@@ -609,12 +610,12 @@ mod tests {
     }
 
     #[test]
-    fn the_default_title_stays_the_same_on_every_page() {
+    fn the_default_title_shows_the_page() {
         let config = Config::defaults();
         let mut menu = session(3);
-        assert_eq!(title(&config, &menu), "Homes");
+        assert_eq!(title(&config, &menu), "Homes Page: 1");
         menu.page = 2;
-        assert_eq!(title(&config, &menu), "Homes");
+        assert_eq!(title(&config, &menu), "Homes Page: 2");
     }
 
     #[test]

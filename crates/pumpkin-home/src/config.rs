@@ -761,8 +761,8 @@ mod tests {
         assert_eq!(config.store_file(), "homes.json");
         assert_eq!(config.previous_page_slot(), 45);
         assert_eq!(config.next_page_slot(), 53);
-        assert_eq!(config.homes_title(), "Homes");
-        assert_eq!(config.confirm_title(), "Delete home?");
+        assert_eq!(config.homes_title(), "Homes Page: %page%");
+        assert_eq!(config.confirm_title(), "Confirm Delete");
         assert!(config.multiple_pages());
     }
 
@@ -802,7 +802,7 @@ mod tests {
         // The one diagnostic the Paper plugin left in place on purpose: a typo'd
         // key is visible in game as the key's own name.
         let config = Config::defaults();
-        assert_eq!(config.message("home-set"), prefix() + "&aHome saved.");
+        assert_eq!(config.message("home-set"), prefix() + "&aHome set.");
         assert_eq!(
             config.message("no-such-key"),
             format!("{}no-such-key", prefix())
@@ -815,7 +815,7 @@ mod tests {
         // the key name was *not* used as a fallback because the key exists.
         let config = Config::defaults();
         let prefix = prefix();
-        assert_eq!(config.message("home-set"), format!("{prefix}&aHome saved."));
+        assert_eq!(config.message("home-set"), format!("{prefix}&aHome set."));
         assert!(
             config.message("home-set").starts_with(&prefix),
             "the prefix leads, once"

@@ -29,16 +29,6 @@ allow-actionbar-messages: true
 blacklisted-worlds:
   - "spawn"
 
-# The highest home-limit permission this plugin will look for.
-#
-# A player's maximum homes is the largest N for which they hold
-# `ModernHome:limit.N` (default 1). Pumpkin's permission API has no way to
-# list a player's permissions - only to ask about one node at a time - so the
-# plugin probes 1..=this number and takes the highest one that is granted.
-# A grant above this number is not seen, so a player holding only
-# `ModernHome:limit.1000` gets the default of 1.
-#
-# The Paper original read the player's whole permission list in one call and so
-# had no such ceiling. Raise this if you grant a limit above it: each check
-# costs one permission lookup per number probed, on every GUI open and click.
+# The highest ModernHome:limit.N permission that is checked.
+# Raise this if you give players more homes than this.
 home-limit-scan-max: 256

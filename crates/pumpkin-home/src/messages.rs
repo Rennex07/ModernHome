@@ -130,14 +130,17 @@ mod tests {
         // written in `&` codes: the conversion to `§` is the host's, and this
         // layer's job stops at substitution.
         let config = Config::defaults();
-        assert_eq!(config.message("home-set"), "&8[&bHome&8] &7&aHome saved.");
+        assert_eq!(config.message("home-set"), "&b&lModernHome &8» &aHome set.");
     }
 
     #[test]
     fn a_missing_key_is_the_key_itself_with_the_prefix_on() {
         // Paper's only diagnostic for a typo. Reproduced, and pinned, so it stays.
         let config = Config::defaults();
-        assert_eq!(config.message("no-such-key"), "&8[&bHome&8] &7no-such-key");
+        assert_eq!(
+            config.message("no-such-key"),
+            "&b&lModernHome &8» no-such-key"
+        );
         // Which means a rendered missing key shows the key name, not a blank line.
         assert!(render(&config, "no-such-key", &[]).contains("no-such-key"));
     }
@@ -149,7 +152,7 @@ mod tests {
         let rendered = render(&config, "home-not-exist", &[("%index%", "3".to_string())]);
         assert!(rendered.contains("Home 3"), "{rendered}");
         // And the prefix is in front of it, not inside the substituted value.
-        assert!(rendered.starts_with("&8[&bHome&8]"));
+        assert!(rendered.starts_with("&b&lModernHome"));
     }
 
     #[test]
@@ -157,7 +160,7 @@ mod tests {
         let config = Config::defaults();
         assert_eq!(
             render(&config, "home-deleted", &[]),
-            "&8[&bHome&8] &7&aHome deleted."
+            "&b&lModernHome &8» &cHome deleted."
         );
     }
 

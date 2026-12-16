@@ -21,7 +21,7 @@
 #   %home%        - The home's custom name (empty string if not set)
 
 # Title of the confirm delete GUI
-title: "Delete home?"
+title: "Confirm Delete"
 
 # Layout definition
 # Each character maps to an item defined below via its 'symbol' property
@@ -52,7 +52,7 @@ items:
 
   # Go back button - returns to the homes GUI without deleting
   go-back-update:
-    name: '&7Back to homes'
+    name: '&4Back'
     lore:
       - '&fClick to return'
     material: "BARRIER"

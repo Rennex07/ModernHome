@@ -584,7 +584,13 @@ async fn run(
                 1
             };
             let next = screens::turned(session, delta);
-            screens::render_homes(config, player, &next).await;
+            // An open inventory's title cannot change, so a title showing the page
+            // needs a fresh screen, as Paper's `openNewPage` did.
+            if config.homes_title().contains("%page%") {
+                screens::open_homes(config, player, &next).await;
+            } else {
+                screens::render_homes(config, player, &next).await;
+            }
         }
     }
 }
